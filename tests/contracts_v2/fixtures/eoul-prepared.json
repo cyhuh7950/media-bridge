@@ -1,0 +1,77 @@
+{
+  "contract_version": "media-bridge-interop/v2",
+  "status": "PREPARED",
+  "request_id": "request-fixture",
+  "trace_id": "trace-fixture",
+  "idempotency_key": "key-fixture",
+  "sanitized_messages": [
+    {
+      "role": "user",
+      "content": "[Image text]\nERROR 104\n\n[Image description]\nA red terminal error"
+    }
+  ],
+  "original_media_removed": true,
+  "error": null,
+  "asset_digests": [
+    "sha256:2ba1ef8b7b2279a69683e9ba3cc952b7b7a30161d3f5203bde260c0265c86015"
+  ],
+  "media_types": [
+    "image"
+  ],
+  "transformations": [
+    {
+      "kind": "ocr",
+      "backend": "media-bridge",
+      "version": "0.1.0",
+      "input_digest": "sha256:2ba1ef8b7b2279a69683e9ba3cc952b7b7a30161d3f5203bde260c0265c86015",
+      "output_digest": "sha256:f4d16753ce330d4c7527930830f76a42077b3148b76c95e0def5350c8e2dd574"
+    },
+    {
+      "kind": "vision",
+      "backend": "media-bridge",
+      "version": "0.1.0",
+      "input_digest": "sha256:2ba1ef8b7b2279a69683e9ba3cc952b7b7a30161d3f5203bde260c0265c86015",
+      "output_digest": "sha256:b31584b2295edeefdd121ae348545edbecf13e180ba8d35f0387c5845bc40fde"
+    }
+  ],
+  "backend": {
+    "id": "media-bridge",
+    "version": "0.1.0"
+  },
+  "provenance": [
+    {
+      "source": "media-bridge",
+      "stage": "ocr",
+      "evidence_digest": "sha256:f4d16753ce330d4c7527930830f76a42077b3148b76c95e0def5350c8e2dd574"
+    },
+    {
+      "source": "media-bridge",
+      "stage": "vision",
+      "evidence_digest": "sha256:b31584b2295edeefdd121ae348545edbecf13e180ba8d35f0387c5845bc40fde"
+    }
+  ],
+  "confidence": null,
+  "warnings": [
+    "confidence_unmeasured"
+  ],
+  "information_loss": {
+    "present": true,
+    "categories": [
+      "image_to_text"
+    ],
+    "summary": ""
+  },
+  "required_capabilities_after": {
+    "input_modalities": [
+      "text"
+    ]
+  },
+  "token_estimate": {
+    "input": 64,
+    "method": "utf8_bytes_upper_bound"
+  },
+  "prepared_marker": {
+    "schema_digest": "sha256:ed8833c94c12c9aeadcd7f7ffa2f80996fe553512dda9ebbeefb4e01f24fc247",
+    "expires_at": "2099-01-01T00:01:00Z"
+  }
+}

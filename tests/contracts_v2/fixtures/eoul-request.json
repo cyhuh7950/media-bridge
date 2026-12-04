@@ -1,0 +1,50 @@
+{
+  "contract_version": "media-bridge-interop/v2",
+  "request_id": "request-fixture",
+  "trace_id": "trace-fixture",
+  "idempotency_key": "key-fixture",
+  "mode": "eoul",
+  "canonical_messages": [
+    {
+      "role": "user",
+      "content": "￼"
+    }
+  ],
+  "assets": [
+    {
+      "inline_base64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGNkYPjPwMDAxAAGAAsfAQMU4wsAAAAAAElFTkSuQmCC",
+      "digest": "sha256:2ba1ef8b7b2279a69683e9ba3cc952b7b7a30161d3f5203bde260c0265c86015",
+      "media_type_hint": "image"
+    }
+  ],
+  "target": {
+    "model_id": "text-model",
+    "capability_snapshot_version": "1",
+    "capability_snapshot_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "capabilities": {
+      "vision": false
+    },
+    "observed_at": "2099-01-01T00:00:00Z",
+    "fresh_until": "2099-01-01T00:05:00Z"
+  },
+  "transformation_policy": {
+    "profile": "default",
+    "allowed_output_modalities": [
+      "text"
+    ],
+    "backend_allowlist": [
+      "media-bridge"
+    ],
+    "security_grade": "INTERNAL",
+    "region": "KR",
+    "max_asset_bytes": 1000000,
+    "max_assets": 1,
+    "ttl_seconds": 60
+  },
+  "original_retention": "delete_after_transform",
+  "hop": {
+    "hop_id": "trace-fixture",
+    "visited_gateways": [],
+    "max_hops": 2
+  }
+}

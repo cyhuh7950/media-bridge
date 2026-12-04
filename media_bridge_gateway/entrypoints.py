@@ -32,6 +32,7 @@ from media_bridge.config_snapshot import SignedSnapshot, SnapshotVerifier
 from media_bridge.gate import PreRequestGate
 from media_bridge.llm_backends import build_llm_backend
 from media_bridge.pdf_pipeline import PdfiumPageRenderer
+from media_bridge.preparation_v2 import v2_settings_from_environment
 from media_bridge.receipts import GateReceiptSigner
 from media_bridge.runtime_snapshot import capability_registry_from_snapshot
 from media_bridge_control.db import Database
@@ -328,8 +329,18 @@ def build_gateway_process_from_environment() -> GatewayProcess:
         runtime = VerifiedSnapshotRuntime(verifier=verifier, generation_factory=factory)
         runtime.load(snapshot_path)
         downstream = runtime.current().downstream
+        try:
+            v2_settings = v2_settings_from_environment(os.environ)
+        except ValueError as error:
+            raise GatewayConfigurationError(str(error)) from error
         app = build_gateway_app(
             runtime=runtime,
+            v2_settings=v2_settings,
+            v2_allowed_hosts=tuple(
+                host.strip()
+                for host in os.environ.get("MEDIA_BRIDGE_V2_ALLOWED_HOSTS", "").split(",")
+                if host.strip()
+            ),
             asset_store=asset_store,
             snapshot_reloader=SnapshotFileReloader(path=snapshot_path, runtime=runtime),
             rate_limiter=CredentialRouteRateLimiter(

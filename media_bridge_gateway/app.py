@@ -6,13 +6,15 @@ import contextvars
 import json
 import time
 from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from uuid import uuid4
 
+from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import ValidationError
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
-from starlette.routing import Mount, Route
+from starlette.routing import BaseRoute, Mount, Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from media_bridge.assets import AssetAccessError, AssetStore
@@ -25,14 +27,19 @@ from media_bridge.contracts import (
     PrepareForModelRequest,
     PrepareForModelResult,
 )
-from media_bridge.contracts_v2 import InteropV2Result, provider_call_allowed
+from media_bridge.contracts_v2 import (
+    InteropV2Result,
+    provider_call_allowed,
+)
 from media_bridge.mcp_server import build_mcp_server
+from media_bridge.mcp_v2_server import build_mcp_v2_server
 from media_bridge.openai_chat import (
     ChatNormalizationError,
     chat_request_to_responses,
     chat_response_from_responses,
     chat_stream_from_responses,
 )
+from media_bridge.preparation_v2 import V2Preparer, V2Settings
 from media_bridge.service import MediaBridgeService
 from media_bridge_gateway.auth import CredentialAuthenticationError
 from media_bridge_gateway.contracts import DataPlaneSubject, DownstreamError
@@ -287,6 +294,7 @@ class DataPlaneAuthMiddleware:
             "/v1/responses": "gateway.responses",
             "/v1/chat/completions": "gateway.responses",
             "/mcp": "gateway.mcp",
+            "/mcp/v2": "gateway.mcp",
         }[route_key]
         emit_safely(
             self._event_sink,
@@ -324,6 +332,8 @@ class DataPlaneAuthMiddleware:
             return "responses:invoke", "/v1/chat/completions"
         if path == "/mcp":
             return "mcp:invoke", "/mcp"
+        if path == "/mcp/v2":
+            return "mcp:invoke", "/mcp/v2"
         return None
 
 
@@ -381,6 +391,8 @@ def build_gateway_app(
     request_id_factory: Callable[[], str] | None = None,
     monotonic: Callable[[], float] = time.monotonic,
     snapshot_reloader: SnapshotFileReloader | None = None,
+    v2_allowed_hosts: tuple[str, ...] = (),
+    v2_settings: V2Settings | None = None,
 ) -> ASGIApp:
     if min(max_upload_bytes, max_prepare_body_bytes, max_responses_body_bytes) < 1:
         raise ValueError("Gateway body limits must be positive")
@@ -654,7 +666,23 @@ def build_gateway_app(
         stateless_http=True,
         max_request_body_size=4 * 1024 * 1024,
     )
-    routes: list[Route | Mount] = [
+    preparer = V2Preparer(
+        service_provider=lambda: service,
+        settings=v2_settings or V2Settings(None, None),
+    )
+    v2_server = build_mcp_v2_server(preparer.prepare, tenant_provider=_tenant_provider)
+    v2_app = v2_server.streamable_http_app(
+        streamable_http_path="/mcp/v2",
+        json_response=True,
+        stateless_http=True,
+        max_request_body_size=4 * 1024 * 1024,
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*", *v2_allowed_hosts],
+            allowed_origins=[],
+        ),
+    )
+    routes: list[BaseRoute] = [
         Route("/status", status, methods=["GET"]),
         Route("/v1/models", models, methods=["GET"]),
         Route("/assets", upload_asset, methods=["POST"]),
@@ -662,9 +690,20 @@ def build_gateway_app(
         Route("/v1/prepare", prepare, methods=["POST"]),
         Route("/v1/responses", responses, methods=["POST"]),
         Route("/v1/chat/completions", chat_completions, methods=["POST"]),
+        *v2_app.routes,
         Mount("/", app=mcp_app),
     ]
-    app = Starlette(routes=routes, lifespan=mcp_app.router.lifespan_context)
+
+    @asynccontextmanager
+    async def lifespan(application: Starlette) -> AsyncIterator[None]:
+        # Each MCP app owns a session manager; both must run.
+        async with (
+            mcp_app.router.lifespan_context(application),
+            v2_app.router.lifespan_context(application),
+        ):
+            yield
+
+    app = Starlette(routes=routes, lifespan=lifespan)
     app.router.redirect_slashes = False
     return DataPlaneAuthMiddleware(
         app,

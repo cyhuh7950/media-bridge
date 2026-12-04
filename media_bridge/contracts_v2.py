@@ -185,7 +185,7 @@ class InteropV2Result(StrictModel):
                 raise ValueError("prepared result must remove media and have no error")
             if not self.asset_digests or not self.media_types or not self.transformations:
                 raise ValueError("prepared result requires transformation evidence")
-            if not self.backend or not self.provenance or not self.confidence:
+            if not self.backend or not self.provenance:
                 raise ValueError("prepared result requires backend and provenance")
             if self.information_loss is None or self.required_capabilities_after is None:
                 raise ValueError(
