@@ -121,13 +121,14 @@ def build_test_runtime(
     sanitizer: Any = None,
     workspace_factory: Any = None,
     state_store_factory: Callable[[], GatewayStateStore] = GatewayStateStore,
+    raw_credential: str = TEST_RAW_CREDENTIAL,
 ) -> tuple[VerifiedSnapshotRuntime, RecordingDownstream, AssetStore]:
     now = datetime(2026, 8, 24, tzinfo=UTC)
     signer = SnapshotSigner(key_id="gateway-key", private_key_pem=private_key_pem())
     verifier = SnapshotVerifier({"gateway-key": signer.public_key_bytes})
     digest = hmac.new(
         TEST_PEPPER,
-        f"client_credential\0{TEST_RAW_CREDENTIAL}".encode(),
+        f"client_credential\0{raw_credential}".encode(),
         hashlib.sha256,
     ).hexdigest()
     body: dict[str, object] = {
@@ -157,7 +158,7 @@ def build_test_runtime(
         "data_plane_auth": {
             "entries": [
                 {
-                    "selector": "gateway-client",
+                    "selector": raw_credential.removeprefix("mbc_").partition(".")[0],
                     "digest": digest,
                     "scopes": ["assets:write", "mcp:invoke", "responses:invoke"],
                     "revoked": False,
