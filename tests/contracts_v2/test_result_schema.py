@@ -78,3 +78,8 @@ def test_blocked_and_failed_never_allow_provider_call() -> None:
 def test_prepared_rejects_missing_provenance_in_discriminated_union() -> None:
     with pytest.raises(ValidationError):
         InteropV2Result.model_validate(_prepared(provenance=None))
+
+
+def test_prepared_allows_unmeasured_confidence() -> None:
+    result = InteropV2Result.model_validate(_prepared(confidence=None))
+    assert result.confidence is None and provider_call_allowed(result)

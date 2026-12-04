@@ -28,10 +28,7 @@ from media_bridge.contracts import (
     PrepareForModelResult,
 )
 from media_bridge.contracts_v2 import (
-    InteropV2Request,
     InteropV2Result,
-    MediaBridgeV2ErrorCode,
-    V2Error,
     provider_call_allowed,
 )
 from media_bridge.mcp_server import build_mcp_server
@@ -42,6 +39,7 @@ from media_bridge.openai_chat import (
     chat_response_from_responses,
     chat_stream_from_responses,
 )
+from media_bridge.preparation_v2 import V2Preparer, V2Settings
 from media_bridge.service import MediaBridgeService
 from media_bridge_gateway.auth import CredentialAuthenticationError
 from media_bridge_gateway.contracts import DataPlaneSubject, DownstreamError
@@ -394,6 +392,7 @@ def build_gateway_app(
     monotonic: Callable[[], float] = time.monotonic,
     snapshot_reloader: SnapshotFileReloader | None = None,
     v2_allowed_hosts: tuple[str, ...] = (),
+    v2_settings: V2Settings | None = None,
 ) -> ASGIApp:
     if min(max_upload_bytes, max_prepare_body_bytes, max_responses_body_bytes) < 1:
         raise ValueError("Gateway body limits must be positive")
@@ -667,21 +666,11 @@ def build_gateway_app(
         stateless_http=True,
         max_request_body_size=4 * 1024 * 1024,
     )
-    async def prepare_v2(request: InteropV2Request, _tenant_id: str) -> InteropV2Result:
-        return InteropV2Result(
-            contract_version=request.contract_version,
-            status="BLOCKED",
-            request_id=request.request_id,
-            trace_id=request.trace_id,
-            idempotency_key=request.idempotency_key,
-            original_media_removed=False,
-            error=V2Error(
-                code=MediaBridgeV2ErrorCode.MEDIA_UNSUPPORTED,
-                message="MEDIA_UNSUPPORTED",
-            ),
-        )
-
-    v2_server = build_mcp_v2_server(prepare_v2, tenant_provider=_tenant_provider)
+    preparer = V2Preparer(
+        service_provider=lambda: service,
+        settings=v2_settings or V2Settings(None, None),
+    )
+    v2_server = build_mcp_v2_server(preparer.prepare, tenant_provider=_tenant_provider)
     v2_app = v2_server.streamable_http_app(
         streamable_http_path="/mcp/v2",
         json_response=True,
