@@ -39,6 +39,7 @@ _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _PLACEHOLDER = "￼"
 _RETENTION = timedelta(seconds=30)
 _MAX_ENTRIES = 1_024
+_MAX_ENTRIES_PER_TENANT = 128
 _MARKER_MAX_TTL_SECONDS = 300
 _FAILURES: dict[str, tuple[Literal["BLOCKED", "FAILED"], Code]] = {
     "cleanup_failed": ("BLOCKED", Code.ORIGINAL_MEDIA_REMAINS),
@@ -93,17 +94,27 @@ class V2Preparer:
         fingerprint = hashlib.sha256(request.model_dump_json().encode()).hexdigest()
         entry = self._entries.get(key)
         if entry is None:
-            if len(self._entries) >= _MAX_ENTRIES:
-                return _stopped(request, "BLOCKED", Code.POLICY_DENIED)
-            entry = _Entry(fingerprint, asyncio.create_task(self._prepare(request, tenant_id)))
+            held = sum(1 for tenant, _key in self._entries if tenant == tenant_id)
+            if len(self._entries) >= _MAX_ENTRIES or held >= _MAX_ENTRIES_PER_TENANT:
+                return _stopped(request, "BLOCKED", Code.POLICY_DENIED, retryable=True)
+            entry = _Entry(fingerprint, asyncio.create_task(self._guarded(request, tenant_id)))
             self._entries[key] = entry
-            entry.task.add_done_callback(partial(self._retain, entry))
+            entry.task.add_done_callback(partial(self._retain, key, entry))
         elif not secrets.compare_digest(entry.fingerprint, fingerprint):
             return _stopped(request, "BLOCKED", Code.POLICY_DENIED)
         return await asyncio.shield(entry.task)
 
-    def _retain(self, entry: _Entry, _task: object) -> None:
-        entry.expires_at = self._now() + _RETENTION
+    def _retain(
+        self,
+        key: tuple[str, str],
+        entry: _Entry,
+        task: asyncio.Task[InteropV2Result],
+    ) -> None:
+        # Only a finished conversion is worth replaying; everything else is cheap to redo.
+        if not task.cancelled() and task.result().status == "PREPARED":
+            entry.expires_at = self._now() + _RETENTION
+        elif self._entries.get(key) is entry:
+            del self._entries[key]
 
     def _evict(self) -> None:
         now = self._now()
@@ -111,12 +122,21 @@ class V2Preparer:
             if entry.expires_at is not None and entry.expires_at <= now:
                 del self._entries[key]
 
+    async def _guarded(self, request: InteropV2Request, tenant_id: str) -> InteropV2Result:
+        try:
+            return await self._prepare(request, tenant_id)
+        except Exception:
+            # The cause may quote the image or the converted text, so it is not kept or logged.
+            return _stopped(request, "FAILED", Code.MEDIA_UNSUPPORTED)
+
     async def _prepare(self, request: InteropV2Request, tenant_id: str) -> InteropV2Result:
         vision = request.target.capabilities.get("vision")
         if not isinstance(vision, bool):
             return _stopped(request, "BLOCKED", Code.CAPABILITY_UNKNOWN)
         if not request.target.is_fresh(self._now()):
             return _stopped(request, "BLOCKED", Code.CAPABILITY_STALE)
+        if not vision and not request.assets and not _text_only(request.canonical_messages):
+            return _stopped(request, "BLOCKED", Code.MEDIA_UNSUPPORTED)
         if vision or not request.assets:
             return InteropV2Result(
                 contract_version=request.contract_version,
@@ -149,19 +169,15 @@ class V2Preparer:
         if not data.startswith(_PNG_SIGNATURE) or _digest(data) != asset.digest:
             return _stopped(request, "BLOCKED", Code.MEDIA_UNSUPPORTED)
 
-        try:
-            extracted = await self._service_provider().extract_image_context(
-                ExtractImageContextRequest(
-                    content=[
-                        MediaPart(media_type="image", source=Base64Source(data=asset.inline_base64))
-                    ],
-                    conversion_profile="generic",
-                ),
-                tenant_id=tenant_id,
-            )
-        except Exception:
-            # The cause may quote the image or the converted text, so it is not forwarded.
-            return _stopped(request, "FAILED", Code.MEDIA_UNSUPPORTED)
+        extracted = await self._service_provider().extract_image_context(
+            ExtractImageContextRequest(
+                content=[
+                    MediaPart(media_type="image", source=Base64Source(data=asset.inline_base64))
+                ],
+                conversion_profile="generic",
+            ),
+            tenant_id=tenant_id,
+        )
         if extracted.status != "converted" or not extracted.original_image_removed:
             error = extracted.error.code if extracted.error is not None else ""
             status, code = _FAILURES.get(error, ("FAILED", Code.MEDIA_UNSUPPORTED))
@@ -261,12 +277,16 @@ def _digest(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def _last_user_index(messages: list[dict[str, Any]]) -> int | None:
+def _text_only(messages: list[dict[str, Any]]) -> bool:
     # Only plain text messages are accepted, so no other part can carry media through.
-    if any(
-        set(message) != {"role", "content"} or not isinstance(message["content"], str)
+    return all(
+        set(message) == {"role", "content"} and isinstance(message["content"], str)
         for message in messages
-    ):
+    )
+
+
+def _last_user_index(messages: list[dict[str, Any]]) -> int | None:
+    if not _text_only(messages):
         return None
     for index in range(len(messages) - 1, -1, -1):
         if messages[index]["role"] == "user":
@@ -278,6 +298,8 @@ def _stopped(
     request: InteropV2Request,
     status: Literal["BLOCKED", "FAILED"],
     code: Code,
+    *,
+    retryable: bool = False,
 ) -> InteropV2Result:
     return InteropV2Result(
         contract_version=request.contract_version,
@@ -286,7 +308,7 @@ def _stopped(
         trace_id=request.trace_id,
         idempotency_key=request.idempotency_key,
         original_media_removed=False,
-        error=V2Error(code=code, message=code.value),
+        error=V2Error(code=code, message=code.value, retryable=retryable),
     )
 
 

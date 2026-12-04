@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from starlette.testclient import TestClient
 
+from media_bridge import preparation_v2
 from media_bridge.contracts_v2 import InteropV2Request, InteropV2Result
 from media_bridge.mcp_v2_server import schema_digest
 from media_bridge.preparation_v2 import V2Preparer, V2Settings, v2_settings_from_environment
@@ -258,3 +259,48 @@ def test_settings_from_environment() -> None:
     ) == V2Settings("KR", "CONFIDENTIAL")
     with pytest.raises(ValueError):
         v2_settings_from_environment({"MEDIA_BRIDGE_V2_SECURITY_GRADE": "secret"})
+
+
+def test_no_asset_pass_through_refuses_media_parts(tmp_path: Path) -> None:
+    messages = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "x"}}]}]
+    result = call_prepare(tmp_path, v2_request(messages=messages, assets=[]))
+
+    assert (result["status"], result["error"]["code"]) == ("BLOCKED", "MEDIA_UNSUPPORTED")
+    assert result["sanitized_messages"] == []
+
+
+async def test_unexpected_error_is_a_stable_failure() -> None:
+    def broken() -> Any:
+        raise RuntimeError("converted text must not escape")
+
+    preparer = V2Preparer(service_provider=broken, settings=SETTINGS)
+    result = await preparer.prepare(InteropV2Request.model_validate(v2_request()), "tenant-a")
+
+    assert result.status == "FAILED"
+    assert "escape" not in result.model_dump_json()
+
+
+async def test_retention_is_bounded_per_tenant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(preparation_v2, "_MAX_ENTRIES_PER_TENANT", 1)
+    runtime, _downstream, _assets = build_test_runtime(tmp_path)
+    preparer = V2Preparer(service_provider=lambda: runtime.current().service, settings=SETTINGS)
+    first = InteropV2Request.model_validate(v2_request())
+    second = InteropV2Request.model_validate(v2_request(idempotency_key="key-2"))
+
+    assert (await preparer.prepare(first, "tenant-a")).status == "PREPARED"
+    refused = await preparer.prepare(second, "tenant-a")
+    assert refused.error is not None and refused.error.retryable
+    assert (await preparer.prepare(second, "tenant-b")).status == "PREPARED"
+
+
+async def test_results_without_a_conversion_are_not_retained(tmp_path: Path) -> None:
+    runtime, _downstream, _assets = build_test_runtime(tmp_path)
+    preparer = V2Preparer(service_provider=lambda: runtime.current().service, settings=SETTINGS)
+    denied = InteropV2Request.model_validate(v2_request(policy={"region": "US"}))
+    assert (await preparer.prepare(denied, "tenant-a")).status == "BLOCKED"
+    await asyncio.sleep(0)
+
+    corrected = InteropV2Request.model_validate(v2_request())
+    assert (await preparer.prepare(corrected, "tenant-a")).status == "PREPARED"
