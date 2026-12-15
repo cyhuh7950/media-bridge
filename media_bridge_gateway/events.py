@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import Literal, Protocol
@@ -21,6 +22,7 @@ class GatewayEvent:
     status_code: str
     latency_bucket: LatencyBucket
     size_bucket: SizeBucket
+    elapsed_ms: int = 0
 
     def __post_init__(self) -> None:
         if not self.request_id or len(self.request_id) > 64:
@@ -42,6 +44,21 @@ class GatewayEventSink(Protocol):
 class NullGatewayEventSink:
     def emit(self, event: GatewayEvent) -> None:
         del event
+
+
+class FailureLoggingEventSink:
+    def emit(self, event: GatewayEvent) -> None:
+        code = event.status_code
+        if code.startswith("downstream_"):
+            stage = "model"
+        elif code.startswith("ocr_"):
+            stage = "ocr"
+        else:
+            return
+        logging.getLogger(__name__).warning(
+            "gateway_failure request_id=%r stage=%s model=%s error=%s elapsed_ms=%d",
+            event.request_id, stage, event.model_id, code, event.elapsed_ms,
+        )
 
 
 def latency_bucket(elapsed_seconds: float) -> LatencyBucket:

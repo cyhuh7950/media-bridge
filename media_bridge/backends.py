@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import base64
 import os
 from collections.abc import Callable
@@ -313,6 +315,25 @@ class OpenAICompatibleVisionBackend:
         return VisionResult(BackendStatus.SUCCESS, description=description)
 
 
+async def post_model(
+    client: httpx.AsyncClient,
+    endpoint: str,
+    *,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    read_timeout_seconds: int | None,
+) -> httpx.Response:
+    if read_timeout_seconds is None:
+        return await client.post(endpoint, headers=headers, json=payload)
+    current = client.timeout
+    timeout = httpx.Timeout(
+        connect=current.connect, read=read_timeout_seconds,
+        write=current.write, pool=current.pool,
+    )
+    async with asyncio.timeout(read_timeout_seconds):
+        return await client.post(endpoint, headers=headers, json=payload, timeout=timeout)
+
+
 class SolarAnalysisBackend:
     """Solar text analysis, interchangeable with any AnalysisBackend."""
 
@@ -325,6 +346,7 @@ class SolarAnalysisBackend:
         api_key_file_env: str | None = None,
         credential_loader: Callable[[], str] | None = None,
         client: httpx.AsyncClient,
+        read_timeout_seconds: int | None = None,
     ) -> None:
         _validate_endpoint(endpoint)
         self._endpoint = endpoint
@@ -333,6 +355,7 @@ class SolarAnalysisBackend:
         self._api_key_file_env = api_key_file_env
         self._credential_loader = credential_loader
         self._client = client
+        self._read_timeout_seconds = read_timeout_seconds
 
     async def analyze(self, *, context: str, user_request: str) -> AnalysisResult:
         try:
@@ -351,12 +374,14 @@ class SolarAnalysisBackend:
             ],
         }
         try:
-            response = await self._client.post(
+            response = await post_model(
+                self._client,
                 self._endpoint,
                 headers={"Authorization": f"Bearer {secret}"},
-                json=payload,
+                payload=payload,
+                read_timeout_seconds=self._read_timeout_seconds,
             )
-        except httpx.TimeoutException:
+        except (TimeoutError, httpx.TimeoutException):
             return AnalysisResult(BackendStatus.FAILURE, error_code="timeout")
         except httpx.RequestError:
             return AnalysisResult(BackendStatus.FAILURE, error_code="transport")

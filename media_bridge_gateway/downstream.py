@@ -626,6 +626,14 @@ class ProviderResponsesDownstream:
             result = await backend.analyze(context=prompt, user_request="")
         if result.status is not BackendStatus.SUCCESS or not result.analysis:
             code = result.error_code or "upstream"
+            if code == "timeout":
+                raise DownstreamError(
+                    "downstream_timeout", "Model response timed out.", http_status=504
+                )
+            if code == "rate_limit":
+                raise DownstreamError(
+                    "downstream_rate_limit", "Model provider rate limit exceeded.", http_status=429
+                )
             raise DownstreamError(
                 f"downstream_{code}",
                 "Configured Provider rejected the downstream request.",
