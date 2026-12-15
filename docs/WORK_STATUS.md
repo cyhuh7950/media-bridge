@@ -586,3 +586,5 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 담당 어울(Codex). 배포형 Gateway의 Solar 경로에 요청별 읽기 제한과 경과 시간 상한을 적용하고, 모델 시간 초과 및 호출 한도를 504/429로 분류한다. 실패 이벤트는 본문·키 없이 로그로 남긴다.
 - 진단 브랜치의 미병합 커밋은 원격 복구 태그로 보존한 뒤 기존 브랜치를 정리했다. Gateway 단위 테스트 65개와 변경 후 집중 테스트 45개 통과. 실제 모델 호출과 시험 A는 미수행.
 - sinsan-server 운영 기준은 Gateway 이미지 13b23da, 단일 서비스 교체 대상은 media-bridge-data. 이전 이미지와 기존 Compose를 복구 기준으로 보존한다.
+- 배포 확인: 코드 `521da2f`, 이미지 ID `sha256:c3bb641daa36597165bee244467a493efb8eb6215d7ea54f974532f02eb16ca0`. Gateway healthy, 운영 컨테이너 환경값 55초, 공개 HTTPS `/v1/models`의 비인증 401 확인.
+- 롤백: 서버 배포 폴더의 `compose.sinsan.yaml.pre-timeout-521da2f`를 복원하고 기존 이미지 `media-bridge-data:0.1.0-sinsan-13b23da`로 Data 서비스만 다시 시작한다. 실제 약관의 3쪽 재처리는 미검증이다.
