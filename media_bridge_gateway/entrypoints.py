@@ -41,6 +41,7 @@ from media_bridge_control.security import SecurityContext
 from media_bridge_gateway.app import build_gateway_app
 from media_bridge_gateway.contracts import ResponsesDownstream
 from media_bridge_gateway.downstream import ProviderResponsesDownstream
+from media_bridge_gateway.events import FailureLoggingEventSink
 from media_bridge_gateway.rate_limit import CredentialRouteRateLimiter
 from media_bridge_gateway.runtime import (
     GatewayTransactionFactory,
@@ -195,6 +196,9 @@ def build_gateway_process_from_environment() -> GatewayProcess:
     runtime: VerifiedSnapshotRuntime | None = None
     database: Database | None = None
     try:
+        model_timeout = _integer(
+            "MEDIA_BRIDGE_MODEL_READ_TIMEOUT_SECONDS", 30, minimum=1, maximum=300
+        )
         client = httpx.AsyncClient(
             timeout=httpx.Timeout(30),
             follow_redirects=False,
@@ -283,6 +287,7 @@ def build_gateway_process_from_environment() -> GatewayProcess:
                 api_key_env=None,
                 credential_loader=lambda: db_provider_credential(str(solar_provider.id)),
                 client=client,
+                read_timeout_seconds=model_timeout if model_timeout != 30 else None,
             )
 
         def provider_backend(provider: dict[str, object]) -> AnalysisBackend:
@@ -297,6 +302,11 @@ def build_gateway_process_from_environment() -> GatewayProcess:
                 provider,
                 credential_loader=credential_loader,
                 client=client,
+                read_timeout_seconds=(
+                    model_timeout
+                    if provider.get("catalog_id") == "upstage-solar" and model_timeout != 30
+                    else None
+                ),
             )
 
         def downstream_factory(snapshot: SignedSnapshot) -> ProviderResponsesDownstream:
@@ -335,6 +345,7 @@ def build_gateway_process_from_environment() -> GatewayProcess:
             raise GatewayConfigurationError(str(error)) from error
         app = build_gateway_app(
             runtime=runtime,
+            event_sink=FailureLoggingEventSink(),
             v2_settings=v2_settings,
             v2_allowed_hosts=tuple(
                 host.strip()

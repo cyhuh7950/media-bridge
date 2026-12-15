@@ -296,6 +296,7 @@ class DataPlaneAuthMiddleware:
             "/mcp": "gateway.mcp",
             "/mcp/v2": "gateway.mcp",
         }[route_key]
+        elapsed = max(0.0, self._monotonic() - started_at)
         emit_safely(
             self._event_sink,
             GatewayEvent(
@@ -304,8 +305,9 @@ class DataPlaneAuthMiddleware:
                 model_id=model_id,
                 policy_version=policy_version,
                 status_code=status_code,
-                latency_bucket=latency_bucket(max(0.0, self._monotonic() - started_at)),
+                latency_bucket=latency_bucket(elapsed),
                 size_bucket=size_bucket(request_size),
+                elapsed_ms=int(elapsed * 1000),
             ),
         )
 

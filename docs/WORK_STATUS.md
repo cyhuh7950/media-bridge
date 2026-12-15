@@ -581,3 +581,8 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - README형 사용 매뉴얼의 공개 상태 설명을 0.1.14로 갱신했다. ysna-server와 사용자 PC `127.0.0.1:8642`는 배포·수정하지 않았다.
 - 한계: 공개 registry에서 내려받은 tarball을 별도 새 local prefix에 설치하는 검증은 수행하지 않았다. 동일 release workflow의 공개 tarball을 만들기 전 exact integrated source candidate는 세 native runners에서 설치·기동·설정 저장까지 검증했고, 게시된 tarball URL은 HTTP 200이다.
 - 정리 보류: 기능 worktree의 pytest 산출물 임시 폴더 3개는 Windows ACL access denied로 제거할 수 없어 보존 중이다. worktree와 기능 브랜치는 강제 삭제하지 않았다.
+## 2026-12-15 — 운영 Gateway Solar 타임아웃 수정
+
+- 담당 어울(Codex). 배포형 Gateway의 Solar 경로에 요청별 읽기 제한과 경과 시간 상한을 적용하고, 모델 시간 초과 및 호출 한도를 504/429로 분류한다. 실패 이벤트는 본문·키 없이 로그로 남긴다.
+- 진단 브랜치의 미병합 커밋은 원격 복구 태그로 보존한 뒤 기존 브랜치를 정리했다. Gateway 단위 테스트 65개와 변경 후 집중 테스트 45개 통과. 실제 모델 호출과 시험 A는 미수행.
+- sinsan-server 운영 기준은 Gateway 이미지 13b23da, 단일 서비스 교체 대상은 media-bridge-data. 이전 이미지와 기존 Compose를 복구 기준으로 보존한다.

@@ -357,6 +357,44 @@ def _snapshot(*, duplicate: bool = False) -> dict[str, Any]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("error_code", "status"), [("timeout", 504), ("rate_limit", 429), ("transport", 502)])
+async def test_provider_http_errors_are_classified(error_code: str, status: int) -> None:
+    class FailingBackend:
+        async def analyze(self, *, context: str, user_request: str) -> AnalysisResult:
+            return AnalysisResult(BackendStatus.FAILURE, error_code=error_code)
+
+    signer = GateReceiptSigner(secret=b"r" * 32)
+    downstream = ProviderResponsesDownstream(
+        snapshot=_snapshot(), backend_factory=lambda _: FailingBackend(), receipt_signer=signer
+    )
+    with pytest.raises(DownstreamError) as failure:
+        await downstream.invoke(_request(signer, "solar-alias"))
+    assert failure.value.http_status == status
+    assert failure.value.code == f"downstream_{error_code}"
+
+
+@pytest.mark.asyncio
+async def test_model_timeout_override_keeps_other_http_phases() -> None:
+    import httpx
+    from media_bridge.backends import post_model
+
+    def send(request: httpx.Request) -> httpx.Response:
+        assert request.extensions["timeout"] == {
+            "connect": 3, "read": 55, "write": 5, "pool": 6,
+        }
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(send), timeout=httpx.Timeout(4, connect=3, write=5, pool=6)
+    ) as client:
+        response = await post_model(
+            client, "https://api.example.test", headers={}, payload={}, read_timeout_seconds=55
+        )
+        assert response.status_code == 200
+        assert client.timeout.read == 4
+
+
+@pytest.mark.asyncio
 async def test_downstream_resolves_model_provider_from_snapshot_and_only_passes_text() -> None:
     signer = GateReceiptSigner(secret=b"r" * 32)
     backend = CaptureBackend()

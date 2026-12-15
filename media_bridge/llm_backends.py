@@ -15,6 +15,7 @@ from media_bridge.backends import (
     SecretConfigurationError,
     _chat_content,
     _failure_code,
+    post_model,
 )
 from media_bridge.openai_chat import TextGenerationOptions
 from media_bridge.reasoning import (
@@ -37,6 +38,7 @@ class _ProviderTextBackend:
         capability: ReasoningCapability | None,
         credential_loader: Callable[[], str],
         client: httpx.AsyncClient,
+        read_timeout_seconds: int | None = None,
     ) -> None:
         self._endpoint = endpoint
         self._catalog_id = catalog_id
@@ -46,6 +48,7 @@ class _ProviderTextBackend:
         self._capability = capability
         self._credential_loader = credential_loader
         self._client = client
+        self._read_timeout_seconds = read_timeout_seconds
 
     async def analyze(self, *, context: str, user_request: str) -> AnalysisResult:
         return await self._analyze(context=context, user_request=user_request, options=None)
@@ -130,12 +133,14 @@ class _ProviderTextBackend:
             return AnalysisResult(BackendStatus.FAILURE, error_code="configuration")
 
         try:
-            response = await self._client.post(
+            response = await post_model(
+                self._client,
                 self._endpoint,
                 headers=self._headers(secret),
-                json=payload,
+                payload=payload,
+                read_timeout_seconds=self._read_timeout_seconds,
             )
-        except httpx.TimeoutException:
+        except (TimeoutError, httpx.TimeoutException):
             return AnalysisResult(BackendStatus.FAILURE, error_code="timeout")
         except httpx.RequestError:
             return AnalysisResult(BackendStatus.FAILURE, error_code="transport")
@@ -269,6 +274,7 @@ def build_llm_backend(
     *,
     credential_loader: Callable[[], str],
     client: httpx.AsyncClient,
+    read_timeout_seconds: int | None = None,
 ) -> AnalysisBackend:
     """Build only an explicitly supported, text-only OpenAI protocol adapter."""
 
@@ -309,4 +315,5 @@ def build_llm_backend(
         capability=capability,
         credential_loader=credential_loader,
         client=client,
+        read_timeout_seconds=read_timeout_seconds,
     )

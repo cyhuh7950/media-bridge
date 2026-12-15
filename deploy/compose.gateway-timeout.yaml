@@ -1,0 +1,5 @@
+services:
+  media-bridge-data:
+    image: ${MEDIA_BRIDGE_GATEWAY_IMAGE:?Set the exact Gateway image tag}
+    environment:
+      MEDIA_BRIDGE_MODEL_READ_TIMEOUT_SECONDS: ${MEDIA_BRIDGE_MODEL_READ_TIMEOUT_SECONDS:-55}
