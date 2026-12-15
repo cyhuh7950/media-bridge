@@ -581,6 +581,13 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - README형 사용 매뉴얼의 공개 상태 설명을 0.1.14로 갱신했다. ysna-server와 사용자 PC `127.0.0.1:8642`는 배포·수정하지 않았다.
 - 한계: 공개 registry에서 내려받은 tarball을 별도 새 local prefix에 설치하는 검증은 수행하지 않았다. 동일 release workflow의 공개 tarball을 만들기 전 exact integrated source candidate는 세 native runners에서 설치·기동·설정 저장까지 검증했고, 게시된 tarball URL은 HTTP 200이다.
 - 정리 보류: 기능 worktree의 pytest 산출물 임시 폴더 3개는 Windows ACL access denied로 제거할 수 없어 보존 중이다. worktree와 기능 브랜치는 강제 삭제하지 않았다.
+
+## 2026-11-17 — sinsan-server NPM 프록시 후단 HTTPS 로그인 보정
+
+- NPM의 관리 콘솔은 Control 8081, API Gateway는 Data 8001로 연결하고 두 도메인에 Let’s Encrypt 인증서를 등록했다.
+- 로그인 실패는 Control의 프록시 신뢰 목록이 변경된 NPM 주소를 포함하지 않아 발생했다. 프록시 신뢰 목록을 보정하고 Control만 재기동했다. 이전 Compose는 서버 백업 경로에 보존했다.
+- 관리 콘솔과 health는 HTTP 200, 로그인은 2단계 인증 요구(`401 totp_required`), Gateway 모델 목록은 비인증 HTTP 401을 확인했다.
+
 ## 2026-12-15 — 운영 Gateway Solar 타임아웃 수정
 
 - 담당 어울(Codex). 배포형 Gateway의 Solar 경로에 요청별 읽기 제한과 경과 시간 상한을 적용하고, 모델 시간 초과 및 호출 한도를 504/429로 분류한다. 실패 이벤트는 본문·키 없이 로그로 남긴다.
@@ -588,3 +595,4 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - sinsan-server 운영 기준은 Gateway 이미지 13b23da, 단일 서비스 교체 대상은 media-bridge-data. 이전 이미지와 기존 Compose를 복구 기준으로 보존한다.
 - 배포 확인: 코드 `521da2f`, 이미지 ID `sha256:c3bb641daa36597165bee244467a493efb8eb6215d7ea54f974532f02eb16ca0`. Gateway healthy, 운영 컨테이너 환경값 55초, 공개 HTTPS `/v1/models`의 비인증 401 확인.
 - 롤백: 서버 배포 폴더의 `compose.sinsan.yaml.pre-timeout-521da2f`를 복원하고 기존 이미지 `media-bridge-data:0.1.0-sinsan-13b23da`로 Data 서비스만 다시 시작한다. 실제 약관의 3쪽 재처리는 미검증이다.
+- 저장소 통합 전 Gateway 단위 및 MCP 회귀 테스트 105개 통과. PR #17에 운영 배포 근거와 인수 미검증 범위를 기록했다.
