@@ -10,6 +10,18 @@ def _compose() -> dict[str, object]:
     return yaml.safe_load((DEPLOY / "compose.yaml").read_text(encoding="utf-8"))
 
 
+def test_gateway_timeout_candidate_is_scoped_to_data_service() -> None:
+    overlay = yaml.safe_load((DEPLOY / "compose.gateway-timeout.yaml").read_text(encoding="utf-8"))
+    assert set(overlay["services"]) == {"media-bridge-data"}
+    assert overlay["services"]["media-bridge-data"]["environment"] == {
+        "MEDIA_BRIDGE_MODEL_READ_TIMEOUT_SECONDS": "${MEDIA_BRIDGE_MODEL_READ_TIMEOUT_SECONDS:-80}"
+    }
+    proxy = (DEPLOY / "nginx" / "media-bridge-gateway-timeout.conf").read_text(encoding="utf-8")
+    directives = [line.strip() for line in proxy.splitlines() if line.strip() and not line.startswith("#")]
+    assert directives == ["proxy_read_timeout 115s;"]
+    assert 80 < 115 < 120
+
+
 def test_compose_has_three_isolated_services() -> None:
     config = _compose()
     services = config["services"]
