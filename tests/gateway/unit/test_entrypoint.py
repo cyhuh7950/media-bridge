@@ -218,8 +218,8 @@ def test_vision_provider_details_come_from_database_not_environment(
     process = build_gateway_process_from_environment()
 
     vision = process.runtime.current().gate._vision_backend
-    assert vision._endpoint == "https://vision-from-db.test/v1/chat/completions"
-    assert vision._model == "vision-model-from-db"
+    assert vision._backend._endpoint == "https://vision-from-db.test/v1/chat/completions"
+    assert vision._backend._model == "vision-model-from-db"
     asyncio.run(process.close())
 
 

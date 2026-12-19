@@ -35,13 +35,19 @@ from media_bridge.pdf_pipeline import PdfiumPageRenderer
 from media_bridge.preparation_v2 import v2_settings_from_environment
 from media_bridge.receipts import GateReceiptSigner
 from media_bridge.runtime_snapshot import capability_registry_from_snapshot
+from media_bridge_control.audit import OperationalEventWriter
 from media_bridge_control.db import Database
 from media_bridge_control.models import Provider
 from media_bridge_control.security import SecurityContext
 from media_bridge_gateway.app import build_gateway_app
 from media_bridge_gateway.contracts import ResponsesDownstream
 from media_bridge_gateway.downstream import ProviderResponsesDownstream
-from media_bridge_gateway.events import FailureLoggingEventSink
+from media_bridge_gateway.events import PersistentGatewayEventSink
+from media_bridge_gateway.provider_accounting import (
+    ProviderAttemptWriter,
+    RecordedOcrBackend,
+    RecordedVisionBackend,
+)
 from media_bridge_gateway.rate_limit import CredentialRouteRateLimiter
 from media_bridge_gateway.runtime import (
     GatewayTransactionFactory,
@@ -320,12 +326,15 @@ def build_gateway_process_from_environment() -> GatewayProcess:
             return PreRequestGate(
                 registry=capability_registry_from_snapshot(snapshot),
                 acquirer=MediaAcquirer(asset_store=asset_store),
-                ocr_backend=ocr,
-                vision_backend=vision,
+                ocr_backend=RecordedOcrBackend(ocr, attempt_writer, str(ocr_provider.id)),
+                vision_backend=(RecordedVisionBackend(
+                    vision, attempt_writer, str(vision_provider.id), vision_provider.model_id
+                ) if vision_provider and vision_provider.model_id else vision),
                 receipt_signer=receipt_signer,
                 pdf_renderer=PdfiumPageRenderer(),
             )
 
+        attempt_writer = ProviderAttemptWriter(db)
         factory = GatewayTransactionFactory(
             gate_factory=gate_factory,
             downstream_factory=downstream_factory,
@@ -345,7 +354,7 @@ def build_gateway_process_from_environment() -> GatewayProcess:
             raise GatewayConfigurationError(str(error)) from error
         app = build_gateway_app(
             runtime=runtime,
-            event_sink=FailureLoggingEventSink(),
+            event_sink=PersistentGatewayEventSink(OperationalEventWriter(db)),
             v2_settings=v2_settings,
             v2_allowed_hosts=tuple(
                 host.strip()

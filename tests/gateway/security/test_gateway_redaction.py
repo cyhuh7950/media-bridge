@@ -71,6 +71,7 @@ def test_gateway_events_are_bodyless_and_do_not_expose_request_or_credential(
 
     assert response.status_code == 200
     assert len(downstream.requests) == 1
+    assert sink.events[0].tenant_id == "client-gateway-client"
     assert sink.events == [
         GatewayEvent(
             request_id="request-redaction-1",
@@ -80,6 +81,7 @@ def test_gateway_events_are_bodyless_and_do_not_expose_request_or_credential(
             status_code="completed",
             latency_bucket="lt_100ms",
             size_bucket="lt_2kb",
+            tenant_id="client-gateway-client",
         )
     ]
     serialized = repr(sink.events)

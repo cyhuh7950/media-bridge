@@ -15,7 +15,7 @@ from PIL import Image
 
 from media_bridge.acquisition import MediaAcquirer
 from media_bridge.assets import AssetStore
-from media_bridge.backends import BackendStatus, OcrResult, VisionResult
+from media_bridge.backends import BackendStatus, OcrBackend, OcrResult, VisionBackend, VisionResult
 from media_bridge.config_snapshot import SnapshotVerifier
 from media_bridge.gate import PreRequestGate
 from media_bridge.receipts import GateReceiptSigner
@@ -116,8 +116,8 @@ class RecordingDownstream:
 def build_test_runtime(
     tmp_path: Path,
     *,
-    ocr: FakeOcr | None = None,
-    vision: FakeVision | None = None,
+    ocr: OcrBackend | None = None,
+    vision: VisionBackend | None = None,
     sanitizer: Any = None,
     workspace_factory: Any = None,
     state_store_factory: Callable[[], GatewayStateStore] = GatewayStateStore,

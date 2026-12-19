@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -293,11 +294,15 @@ class OperationalEvent(Base):
     __tablename__ = "operational_events"
     __table_args__ = (
         Index("ix_operational_events_created_at", "created_at"),
+        Index("ix_operational_events_tenant_request", "tenant_id", "canonical_request_digest"),
         UniqueConstraint("request_id", "event_type"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     request_id: Mapped[str] = mapped_column(String(64))
+    tenant_id: Mapped[str | None] = mapped_column(String(64))
+    canonical_request_digest: Mapped[str | None] = mapped_column(String(64))
+    trace_digest: Mapped[str | None] = mapped_column(String(64))
     event_type: Mapped[str] = mapped_column(String(64))
     model_id: Mapped[str | None] = mapped_column(String(128))
     policy_version: Mapped[int | None] = mapped_column(Integer)
@@ -307,3 +312,130 @@ class OperationalEvent(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class BridgeConversionRequest(Base):
+    __tablename__ = "bridge_conversion_requests"
+    __table_args__ = (UniqueConstraint("tenant_id", "request_id"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    tenant_id: Mapped[str] = mapped_column(String(64))
+    request_id: Mapped[str] = mapped_column(String(64))
+    canonical_request_digest: Mapped[str] = mapped_column(String(64))
+    trace_digest: Mapped[str] = mapped_column(String(64))
+    binding_digest: Mapped[str | None] = mapped_column(String(64))
+    mode: Mapped[str] = mapped_column(String(32))
+    policy_version: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BridgeProviderAttempt(Base):
+    __tablename__ = "bridge_provider_attempts"
+    __table_args__ = (
+        UniqueConstraint("conversion_request_id", "sequence"),
+        CheckConstraint("stage IN ('OCR', 'VISION')"),
+        CheckConstraint("state IN ('SEND_STARTED', 'NOT_SENT', 'CONFIRMED_SUCCESS', "
+                        "'CONFIRMED_FAILURE', 'OUTCOME_UNKNOWN')"),
+        CheckConstraint("usage_status IN ('MEASURED', 'PARTIAL', 'UNKNOWN')"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    conversion_request_id: Mapped[UUID] = mapped_column(ForeignKey("bridge_conversion_requests.id"))
+    sequence: Mapped[int] = mapped_column(Integer)
+    stage: Mapped[str] = mapped_column(String(16))
+    provider_id: Mapped[str] = mapped_column(String(64))
+    model_id: Mapped[str] = mapped_column(String(128))
+    asset_digest: Mapped[str] = mapped_column(String(64))
+    asset_bytes: Mapped[int] = mapped_column(BigInteger)
+    state: Mapped[str] = mapped_column(String(32))
+    usage_status: Mapped[str] = mapped_column(String(16))
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    status_code: Mapped[str | None] = mapped_column(String(64))
+    provider_request_digest: Mapped[str | None] = mapped_column(String(64))
+    provider_response_digest: Mapped[str | None] = mapped_column(String(64))
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BridgeUsageEvent(Base):
+    __tablename__ = "bridge_usage_events"
+    __table_args__ = (
+        UniqueConstraint("attempt_id", "metric", "source"),
+        CheckConstraint("value >= 0"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    attempt_id: Mapped[UUID] = mapped_column(ForeignKey("bridge_provider_attempts.id"))
+    metric: Mapped[str] = mapped_column(String(32))
+    unit: Mapped[str] = mapped_column(String(16))
+    value: Mapped[int] = mapped_column(BigInteger)
+    source: Mapped[str] = mapped_column(String(32))
+    observed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class BridgePriceRule(Base):
+    __tablename__ = "bridge_price_rules"
+    __table_args__ = (
+        UniqueConstraint("provider_id", "model_id", "version", "metric"),
+        CheckConstraint("rate_numerator >= 0 AND rate_denominator > 0 AND max_quantity > 0"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    provider_id: Mapped[str] = mapped_column(String(64))
+    model_id: Mapped[str] = mapped_column(String(128))
+    version: Mapped[str] = mapped_column(String(64))
+    metric: Mapped[str] = mapped_column(String(32))
+    rate_numerator: Mapped[int] = mapped_column(BigInteger)
+    rate_denominator: Mapped[int] = mapped_column(BigInteger)
+    max_quantity: Mapped[int] = mapped_column(BigInteger)
+    valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    valid_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class BridgeTenantBudget(Base):
+    __tablename__ = "bridge_tenant_budgets"
+    __table_args__ = (
+        CheckConstraint("limit_micros >= 0 AND held_micros >= 0 AND spent_micros >= 0"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    limit_micros: Mapped[int] = mapped_column(BigInteger)
+    held_micros: Mapped[int] = mapped_column(BigInteger, default=0)
+    spent_micros: Mapped[int] = mapped_column(BigInteger, default=0)
+    blocked: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class BridgeBudgetAllocation(Base):
+    __tablename__ = "bridge_budget_allocations"
+    __table_args__ = (
+        CheckConstraint("reserved_micros >= 0 AND retained_micros >= 0"),
+        CheckConstraint("state IN ('RESERVED', 'SETTLED', 'RELEASED', 'HOLD', 'OVER_CAP')"),
+    )
+
+    attempt_id: Mapped[UUID] = mapped_column(
+        ForeignKey("bridge_provider_attempts.id"), primary_key=True
+    )
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("bridge_tenant_budgets.tenant_id"))
+    price_version: Mapped[str] = mapped_column(String(64))
+    price_rules: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    reserved_micros: Mapped[int] = mapped_column(BigInteger)
+    retained_micros: Mapped[int] = mapped_column(BigInteger)
+    calculated_micros: Mapped[int | None] = mapped_column(BigInteger)
+    provider_billed_micros: Mapped[int | None] = mapped_column(BigInteger)
+    state: Mapped[str] = mapped_column(String(16))
+
+
+class BridgeCostEntry(Base):
+    __tablename__ = "bridge_cost_entries"
+    __table_args__ = (
+        UniqueConstraint("allocation_id", "operation"),
+        CheckConstraint("amount_micros >= 0"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    allocation_id: Mapped[UUID] = mapped_column(ForeignKey("bridge_budget_allocations.attempt_id"))
+    operation: Mapped[str] = mapped_column(String(16))
+    amount_micros: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

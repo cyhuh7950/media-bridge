@@ -1,0 +1,347 @@
+"""Bodyless, durable provider-attempt evidence for authenticated Gateway conversions."""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import hashlib
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
+
+from media_bridge.backends import (
+    BackendStatus,
+    OcrBackend,
+    OcrResult,
+    VisionBackend,
+    VisionResult,
+    vision_output_limit,
+)
+from media_bridge_control.db import Database
+from media_bridge_control.models import (
+    BridgeBudgetAllocation,
+    BridgeConversionRequest,
+    BridgeCostEntry,
+    BridgePriceRule,
+    BridgeProviderAttempt,
+    BridgeTenantBudget,
+    BridgeUsageEvent,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderRequestContext:
+    tenant_id: str
+    request_id: str
+    canonical_request_digest: str
+    trace_digest: str
+    policy_version: int
+    mode: str = "legacy"
+    binding_digest: str | None = None
+
+
+current_provider_request: contextvars.ContextVar[ProviderRequestContext | None] = (
+    contextvars.ContextVar("media_bridge_provider_request", default=None)
+)
+
+
+@dataclass(frozen=True, slots=True)
+class AttemptReservation:
+    attempt_id: UUID
+    max_output_tokens: int | None = None
+
+
+def _cost(quantity: int, numerator: int, denominator: int) -> int:
+    return (quantity * numerator + denominator - 1) // denominator
+
+
+class ProviderAttemptWriter:
+    def __init__(self, database: Database) -> None:
+        self._database = database
+
+    def start(
+        self,
+        context: ProviderRequestContext,
+        stage: str,
+        provider_id: str,
+        model_id: str,
+        data: bytes,
+    ) -> AttemptReservation:
+        """Commit an attempt before invoking the backend. No DB lock spans provider I/O."""
+        with self._database.session() as session:
+            budget = session.get(BridgeTenantBudget, context.tenant_id, with_for_update=True)
+            rates = []
+            reserved = 0
+            if budget is not None:
+                now = datetime.now(UTC)
+                rates = list(
+                    session.scalars(
+                        select(BridgePriceRule).where(
+                            BridgePriceRule.provider_id == provider_id,
+                            BridgePriceRule.model_id == model_id,
+                            BridgePriceRule.valid_from <= now,
+                            BridgePriceRule.valid_until > now,
+                        )
+                    )
+                )
+                expected = {"pages"} if stage == "OCR" else {"input_tokens", "output_tokens"}
+                if (
+                    len(rates) != len(expected)
+                    or {rate.metric for rate in rates} != expected
+                    or (len({rate.version for rate in rates}) != 1)
+                ):
+                    raise ValueError("provider price is unavailable or ambiguous")
+                reserved = sum(
+                    _cost(rate.max_quantity, rate.rate_numerator, rate.rate_denominator)
+                    for rate in rates
+                )
+                if (
+                    budget.blocked
+                    or budget.held_micros + budget.spent_micros + reserved > budget.limit_micros
+                ):
+                    raise ValueError("provider conversion budget exceeded")
+            session.execute(
+                insert(BridgeConversionRequest)
+                .values(
+                    id=uuid4(),
+                    tenant_id=context.tenant_id,
+                    request_id=context.request_id,
+                    canonical_request_digest=context.canonical_request_digest,
+                    trace_digest=context.trace_digest,
+                    binding_digest=context.binding_digest,
+                    policy_version=context.policy_version,
+                    mode=context.mode,
+                )
+                .on_conflict_do_nothing(index_elements=["tenant_id", "request_id"])
+            )
+            row = session.scalar(
+                select(BridgeConversionRequest)
+                .where(
+                    BridgeConversionRequest.tenant_id == context.tenant_id,
+                    BridgeConversionRequest.request_id == context.request_id,
+                )
+                .with_for_update()
+            )
+            if row is None or (
+                row.canonical_request_digest != context.canonical_request_digest
+                or row.trace_digest != context.trace_digest
+                or row.binding_digest != context.binding_digest
+                or row.policy_version != context.policy_version
+                or row.mode != context.mode
+            ):
+                raise ValueError("conversion accounting scope conflict")
+            sequence = (
+                session.scalar(
+                    select(func.max(BridgeProviderAttempt.sequence)).where(
+                        BridgeProviderAttempt.conversion_request_id == row.id
+                    )
+                )
+                or 0
+            )
+            attempt_id = uuid4()
+            session.add(
+                BridgeProviderAttempt(
+                    id=attempt_id,
+                    conversion_request_id=row.id,
+                    sequence=sequence + 1,
+                    stage=stage,
+                    provider_id=provider_id,
+                    model_id=model_id,
+                    asset_digest=hashlib.sha256(data).hexdigest(),
+                    asset_bytes=len(data),
+                    state="SEND_STARTED",
+                    usage_status="UNKNOWN",
+                )
+            )
+            output_limit = None
+            if budget is not None:
+                budget.held_micros += reserved
+                session.flush()
+                snapshots = [
+                    {
+                        "metric": rate.metric,
+                        "max_quantity": rate.max_quantity,
+                        "numerator": rate.rate_numerator,
+                        "denominator": rate.rate_denominator,
+                    }
+                    for rate in rates
+                ]
+                session.add(
+                    BridgeBudgetAllocation(
+                        attempt_id=attempt_id,
+                        tenant_id=context.tenant_id,
+                        price_version=rates[0].version,
+                        price_rules=snapshots,
+                        reserved_micros=reserved,
+                        retained_micros=reserved,
+                        state="RESERVED",
+                    )
+                )
+                session.flush()
+                session.add(
+                    BridgeCostEntry(
+                        allocation_id=attempt_id, operation="RESERVE", amount_micros=reserved
+                    )
+                )
+                output_limit = next(
+                    (rate.max_quantity for rate in rates if rate.metric == "output_tokens"), None
+                )
+        return AttemptReservation(attempt_id, output_limit)
+
+    def finish(self, attempt_id: UUID, result: OcrResult | VisionResult) -> str | None:
+        evidence = result.evidence
+        with self._database.session() as session:
+            allocation = session.get(BridgeBudgetAllocation, attempt_id)
+            budget = (
+                session.get(BridgeTenantBudget, allocation.tenant_id, with_for_update=True)
+                if allocation
+                else None
+            )
+            row = session.get(BridgeProviderAttempt, attempt_id, with_for_update=True)
+            if row is None or row.state != "SEND_STARTED":
+                raise ValueError("provider attempt is no longer writable")
+            row.status_code = result.error_code or result.status.value
+            row.completed_at = datetime.now(UTC)
+            if evidence is None:
+                # The real adapters return no evidence only if they reject before sending.
+                row.state = "NOT_SENT"
+                if allocation is not None and budget is not None:
+                    budget.held_micros -= allocation.reserved_micros
+                    allocation.retained_micros = 0
+                    allocation.state = "RELEASED"
+                    session.add(
+                        BridgeCostEntry(
+                            allocation_id=attempt_id,
+                            operation="RELEASE",
+                            amount_micros=allocation.reserved_micros,
+                        )
+                    )
+                return allocation.state if allocation is not None else None
+            row.http_status = evidence.http_status
+            row.usage_status = evidence.usage_status
+            row.provider_request_digest = evidence.request_digest
+            row.provider_response_digest = evidence.response_digest
+            if result.status is not BackendStatus.FAILURE:
+                row.state = "CONFIRMED_SUCCESS"
+            elif evidence.http_status is None or evidence.usage_status == "UNKNOWN":
+                row.state = "OUTCOME_UNKNOWN"
+            else:
+                row.state = "CONFIRMED_FAILURE"
+            for metric, value in evidence.metrics.items():
+                if metric not in {"pages", "input_tokens", "output_tokens"}:
+                    raise ValueError("unexpected provider usage metric")
+                session.add(
+                    BridgeUsageEvent(
+                        id=uuid4(),
+                        attempt_id=attempt_id,
+                        metric=metric,
+                        unit="page" if metric == "pages" else "token",
+                        value=value,
+                        source="PROVIDER_RECEIPT",
+                    )
+                )
+            if allocation is not None and budget is not None:
+                rules = allocation.price_rules
+                known = [rule for rule in rules if rule["metric"] in evidence.metrics]
+                calculated = sum(
+                    _cost(evidence.metrics[rule["metric"]], rule["numerator"], rule["denominator"])
+                    for rule in known
+                )
+                allocation.calculated_micros = calculated if known else None
+                over_cap = calculated > allocation.reserved_micros or any(
+                    evidence.metrics[rule["metric"]] > rule["max_quantity"] for rule in known
+                )
+                if len(known) == len(rules) and row.state != "OUTCOME_UNKNOWN":
+                    allocation.state = "OVER_CAP" if over_cap else "SETTLED"
+                    budget.held_micros -= allocation.reserved_micros
+                    budget.spent_micros += calculated
+                    allocation.retained_micros = 0
+                    session.add(
+                        BridgeCostEntry(
+                            allocation_id=attempt_id, operation="CAPTURE", amount_micros=calculated
+                        )
+                    )
+                    if calculated < allocation.reserved_micros:
+                        session.add(
+                            BridgeCostEntry(
+                                allocation_id=attempt_id,
+                                operation="RELEASE",
+                                amount_micros=allocation.reserved_micros - calculated,
+                            )
+                        )
+                else:
+                    allocation.state = "OVER_CAP" if over_cap else "HOLD"
+                    session.add(
+                        BridgeCostEntry(
+                            allocation_id=attempt_id,
+                            operation="HOLD",
+                            amount_micros=allocation.reserved_micros,
+                        )
+                    )
+                if over_cap:
+                    budget.blocked = True
+            return allocation.state if allocation is not None else None
+
+
+class RecordedOcrBackend:
+    def __init__(
+        self, backend: OcrBackend, writer: ProviderAttemptWriter, provider_id: str
+    ) -> None:
+        self._backend = backend
+        self._writer = writer
+        self._provider_id = provider_id
+
+    async def extract(self, *, data: bytes, mime_type: str, filename: str | None) -> OcrResult:
+        context = current_provider_request.get()
+        if context is None:
+            return OcrResult(BackendStatus.FAILURE, error_code="accounting_context_missing")
+        try:
+            attempt = await asyncio.to_thread(
+                self._writer.start, context, "OCR", self._provider_id, "document-parse", data
+            )
+        except Exception:
+            return OcrResult(BackendStatus.FAILURE, error_code="accounting_unavailable")
+        result = await self._backend.extract(data=data, mime_type=mime_type, filename=filename)
+        try:
+            state = await asyncio.to_thread(self._writer.finish, attempt.attempt_id, result)
+        except Exception:
+            return OcrResult(BackendStatus.FAILURE, error_code="accounting_unavailable")
+        if state in {"HOLD", "OVER_CAP"}:
+            return OcrResult(BackendStatus.FAILURE, error_code="accounting_unsettled")
+        return result
+
+
+class RecordedVisionBackend:
+    def __init__(
+        self, backend: VisionBackend, writer: ProviderAttemptWriter, provider_id: str, model_id: str
+    ) -> None:
+        self._backend = backend
+        self._writer = writer
+        self._provider_id = provider_id
+        self._model_id = model_id
+
+    async def describe(self, *, data: bytes, mime_type: str, profile: str) -> VisionResult:
+        context = current_provider_request.get()
+        if context is None:
+            return VisionResult(BackendStatus.FAILURE, error_code="accounting_context_missing")
+        try:
+            attempt = await asyncio.to_thread(
+                self._writer.start, context, "VISION", self._provider_id, self._model_id, data
+            )
+        except Exception:
+            return VisionResult(BackendStatus.FAILURE, error_code="accounting_unavailable")
+        limit_token = vision_output_limit.set(attempt.max_output_tokens)
+        try:
+            result = await self._backend.describe(data=data, mime_type=mime_type, profile=profile)
+        finally:
+            vision_output_limit.reset(limit_token)
+        try:
+            state = await asyncio.to_thread(self._writer.finish, attempt.attempt_id, result)
+        except Exception:
+            return VisionResult(BackendStatus.FAILURE, error_code="accounting_unavailable")
+        if state in {"HOLD", "OVER_CAP"}:
+            return VisionResult(BackendStatus.FAILURE, error_code="accounting_unsettled")
+        return result

@@ -86,14 +86,30 @@ class OperationalEventWriter:
         latency_bucket: str | None,
         size_bucket: str | None,
         created_at: datetime,
+        tenant_id: str | None = None,
+        canonical_request_digest: str | None = None,
+        trace_digest: str | None = None,
     ) -> None:
         if len(request_id) > 64 or not request_id:
             raise ValueError("event request identifier is invalid")
+        if tenant_id is not None and re.fullmatch(r"client-[A-Za-z0-9_-]{1,32}", tenant_id) is None:
+            raise ValueError("event tenant identifier is invalid")
+        if (canonical_request_digest is None) != (trace_digest is None):
+            raise ValueError("event request correlation is incomplete")
+        if canonical_request_digest is not None and (
+            tenant_id is None
+            or re.fullmatch(r"[0-9a-f]{64}", canonical_request_digest) is None
+            or re.fullmatch(r"[0-9a-f]{64}", trace_digest or "") is None
+        ):
+            raise ValueError("event request correlation is invalid")
         with self._database.session() as session:
             session.add(
                 OperationalEvent(
                     id=uuid4(),
                     request_id=request_id,
+                    tenant_id=tenant_id,
+                    canonical_request_digest=canonical_request_digest,
+                    trace_digest=trace_digest,
                     event_type=_safe_code(event_type),
                     model_id=model_id,
                     policy_version=policy_version,
@@ -117,6 +133,9 @@ class OperationalEventWriter:
             return [
                 {
                     "request_id": row.request_id,
+                    "tenant_id": row.tenant_id,
+                    "canonical_request_digest": row.canonical_request_digest,
+                    "trace_digest": row.trace_digest,
                     "event_type": row.event_type,
                     "model_id": row.model_id,
                     "policy_version": row.policy_version,

@@ -30,6 +30,9 @@ SUPPORTED_REVISIONS = frozenset(
         "0012_model_evidence",
         "0013_audit_fields",
         "0014_model_no_expiry",
+        "0015_operational_event_scope",
+        "0016_bridge_provider_usage",
+        "0017_bridge_attempt_accounting",
     }
 )
 
@@ -59,6 +62,9 @@ def run_migration(
         "0012_model_evidence",
         "0013_audit_fields",
         "0014_model_no_expiry",
+        "0015_operational_event_scope",
+        "0016_bridge_provider_usage",
+        "0017_bridge_attempt_accounting",
     }:
         raise MigrationError("schema_revision_unsupported")
     if current_revision == "0005_routing_profiles" and target_revision not in {
@@ -72,6 +78,9 @@ def run_migration(
         "0012_model_evidence",
         "0013_audit_fields",
         "0014_model_no_expiry",
+        "0015_operational_event_scope",
+        "0016_bridge_provider_usage",
+        "0017_bridge_attempt_accounting",
     }:
         raise MigrationError("schema_revision_unsupported")
     if current_revision == "0004_managed_provider_catalog" and target_revision not in {
@@ -86,6 +95,9 @@ def run_migration(
         "0012_model_evidence",
         "0013_audit_fields",
         "0014_model_no_expiry",
+        "0015_operational_event_scope",
+        "0016_bridge_provider_usage",
+        "0017_bridge_attempt_accounting",
     }:
         raise MigrationError("schema_revision_unsupported")
     if current_revision == "0003_deployment_auth" and target_revision not in {
@@ -101,6 +113,9 @@ def run_migration(
         "0012_model_evidence",
         "0013_audit_fields",
         "0014_model_no_expiry",
+        "0015_operational_event_scope",
+        "0016_bridge_provider_usage",
+        "0017_bridge_attempt_accounting",
     }:
         raise MigrationError("schema_revision_unsupported")
     if not apply:
@@ -146,11 +161,11 @@ def apply_database_migration(*, database_url: str, alembic_ini: Path, apply: boo
 
     result = run_migration(
         current_revision=current,
-        target_revision="0014_model_no_expiry",
+        target_revision="0017_bridge_attempt_accounting",
         apply=apply,
         upgrade=upgrade,
     )
-    if apply and current_revision(database_url) != "0014_model_no_expiry":
+    if apply and current_revision(database_url) != "0017_bridge_attempt_accounting":
         raise MigrationError("migration_verification_failed")
     return result
 
