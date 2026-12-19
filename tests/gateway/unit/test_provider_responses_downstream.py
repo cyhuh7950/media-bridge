@@ -374,13 +374,14 @@ async def test_provider_http_errors_are_classified(error_code: str, status: int)
 
 
 @pytest.mark.asyncio
-async def test_model_timeout_override_keeps_other_http_phases() -> None:
+@pytest.mark.parametrize("model_timeout", [55, 80])
+async def test_model_timeout_override_keeps_other_http_phases(model_timeout: int) -> None:
     import httpx
     from media_bridge.backends import post_model
 
     def send(request: httpx.Request) -> httpx.Response:
         assert request.extensions["timeout"] == {
-            "connect": 3, "read": 55, "write": 5, "pool": 6,
+            "connect": 3, "read": model_timeout, "write": 5, "pool": 6,
         }
         return httpx.Response(200)
 
@@ -388,10 +389,70 @@ async def test_model_timeout_override_keeps_other_http_phases() -> None:
         transport=httpx.MockTransport(send), timeout=httpx.Timeout(4, connect=3, write=5, pool=6)
     ) as client:
         response = await post_model(
-            client, "https://api.example.test", headers={}, payload={}, read_timeout_seconds=55
+            client, "https://api.example.test", headers={}, payload={}, read_timeout_seconds=model_timeout
         )
         assert response.status_code == 200
         assert client.timeout.read == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model_timeout", "ocr_delay", "delay", "proxy_timeout", "expected_status"),
+    [(55, 2, 62, 90, 504), (80, 2, 62, 115, 200), (80, 2, 86, 115, 504),
+     (80, 16, 76, 90, 504), (80, 16, 76, 115, 200)],
+)
+async def test_solar_candidate_time_budget(
+    model_timeout: int, ocr_delay: int, delay: int, proxy_timeout: int,
+    expected_status: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    import httpx
+    from media_bridge.llm_backends import build_llm_backend
+    from media_bridge_gateway.entrypoints import _integer
+
+    actual_timeout = asyncio.timeout
+    scale = 0.01
+    monkeypatch.setenv("MEDIA_BRIDGE_MODEL_READ_TIMEOUT_SECONDS", str(model_timeout))
+    configured = _integer("MEDIA_BRIDGE_MODEL_READ_TIMEOUT_SECONDS", 30, minimum=1, maximum=300)
+    assert configured == model_timeout
+    requests: list[httpx.Request] = []
+
+    def scaled_timeout(seconds: float) -> Any:
+        return actual_timeout(seconds * scale)
+
+    async def send(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        assert request.extensions["timeout"]["read"] == configured
+        await asyncio.sleep(delay * scale)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "fixture answer"}}]})
+
+    monkeypatch.setattr(asyncio, "timeout", scaled_timeout)
+    signer = GateReceiptSigner(secret=b"r" * 32)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(send), timeout=30) as client:
+        downstream = ProviderResponsesDownstream(
+            snapshot=_snapshot(),
+            backend_factory=lambda provider: build_llm_backend(
+                provider, credential_loader=lambda: "fixture-key", client=client,
+                read_timeout_seconds=configured,
+            ),
+            receipt_signer=signer,
+        )
+        try:
+            async with actual_timeout(proxy_timeout * scale):
+                await asyncio.sleep(ocr_delay * scale)
+                response = await downstream.invoke(_request(signer, "solar-alias"))
+            status = response.status_code
+        except DownstreamError as failure:
+            assert model_timeout < delay
+            assert failure.code == "downstream_timeout"
+            status = failure.http_status
+        except TimeoutError:
+            assert ocr_delay + delay > proxy_timeout
+            assert model_timeout >= delay
+            status = 504
+        assert status == expected_status
+        assert client.timeout.read == 30
+    assert len(requests) == 1
 
 
 @pytest.mark.asyncio
