@@ -478,6 +478,7 @@ it("shows audit, operational event, health, and principal from their real endpoi
     vi.fn<typeof fetch>((input) => {
       const path = requestPath(input);
       if (path.endsWith("/audit")) return Promise.resolve(jsonResponse([{ action: "snapshot.published", target_type: "snapshot" }]));
+      if (path.endsWith("/accounting/events")) return Promise.resolve(jsonResponse([{ attempt_id: "attempt-1", tenant_id: "qa-tenant", stage: "OCR", model_id: "document-parse", usage: { pages: 1 }, price_version: "qa-v1", reserved_micros: 10000, calculated_micros: 10000, provider_billed_micros: null, retained_micros: 0, accounting_state: "SETTLED" }]));
       if (path.endsWith("/events")) return Promise.resolve(jsonResponse([{ event_type: "snapshot_applied", severity: "info" }]));
       if (path.endsWith("/health")) return Promise.resolve(jsonResponse({ status: "ok" }));
       if (path.endsWith("/me")) return Promise.resolve(jsonResponse({ username: "viewer", role: "viewer", csrf_token: "csrf-viewer" }));
@@ -488,6 +489,7 @@ it("shows audit, operational event, health, and principal from their real endpoi
   const { unmount } = render(<AuditEventsPage />);
   expect(await screen.findByText("snapshot.published")).toBeInTheDocument();
   expect(screen.getByText("snapshot_applied")).toBeInTheDocument();
+  expect(await screen.findByRole("row", { name: /qa-tenant.*pages 1.*qa-v1.*미확인.*SETTLED/ })).toBeInTheDocument();
   unmount();
   render(<SystemPage />);
   expect(await screen.findAllByText("viewer")).toHaveLength(2);

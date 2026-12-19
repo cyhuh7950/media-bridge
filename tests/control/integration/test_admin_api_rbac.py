@@ -88,6 +88,13 @@ def test_roles_are_enforced_by_admin_api(migrated_postgres: str) -> None:
     assert admin.get("/admin/v1/providers").status_code == 200
     assert operator.get("/admin/v1/providers").status_code == 200
     assert viewer.get("/admin/v1/providers").status_code == 200
+    for client in (admin, operator, viewer):
+        response = client.get("/admin/v1/accounting/events")
+        assert response.status_code == 200
+        assert response.json() == []
+    assert TestClient(app, base_url="https://control.test").get(
+        "/admin/v1/accounting/events"
+    ).status_code == 401
 
     created_provider_id = ""
     for client, csrf, name, expected in [

@@ -122,6 +122,7 @@ def build_test_runtime(
     workspace_factory: Any = None,
     state_store_factory: Callable[[], GatewayStateStore] = GatewayStateStore,
     raw_credential: str = TEST_RAW_CREDENTIAL,
+    scopes: list[str] | None = None,
 ) -> tuple[VerifiedSnapshotRuntime, RecordingDownstream, AssetStore]:
     now = datetime(2026, 8, 24, tzinfo=UTC)
     signer = SnapshotSigner(key_id="gateway-key", private_key_pem=private_key_pem())
@@ -160,7 +161,7 @@ def build_test_runtime(
                 {
                     "selector": raw_credential.removeprefix("mbc_").partition(".")[0],
                     "digest": digest,
-                    "scopes": ["assets:write", "mcp:invoke", "responses:invoke"],
+                    "scopes": scopes or ["assets:write", "mcp:invoke", "responses:invoke"],
                     "revoked": False,
                 }
             ]

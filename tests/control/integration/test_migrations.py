@@ -51,7 +51,7 @@ def test_fresh_upgrade_creates_control_plane_schema(clean_postgres: str) -> None
     with engine.connect() as connection:
         revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
     engine.dispose()
-    assert revision == "0017_bridge_attempt_accounting"
+    assert revision == "0018_bridge_accounted_requests"
     assert {
         "catalog_id",
         "protocol",

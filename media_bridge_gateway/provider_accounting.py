@@ -7,6 +7,7 @@ import contextvars
 import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
@@ -22,6 +23,7 @@ from media_bridge.backends import (
 )
 from media_bridge_control.db import Database
 from media_bridge_control.models import (
+    BridgeAccountedRequest,
     BridgeBudgetAllocation,
     BridgeConversionRequest,
     BridgeCostEntry,
@@ -41,6 +43,7 @@ class ProviderRequestContext:
     policy_version: int
     mode: str = "legacy"
     binding_digest: str | None = None
+    accounted_id: UUID | None = None
 
 
 current_provider_request: contextvars.ContextVar[ProviderRequestContext | None] = (
@@ -58,6 +61,36 @@ def _cost(quantity: int, numerator: int, denominator: int) -> int:
     return (quantity * numerator + denominator - 1) // denominator
 
 
+def price_stage(
+    rates: list[BridgePriceRule], stage: str, provider_id: str, model_id: str
+) -> dict[str, Any]:
+    expected = {"pages"} if stage == "OCR" else {"input_tokens", "output_tokens"}
+    if (
+        len(rates) != len(expected)
+        or {rate.metric for rate in rates} != expected
+        or len({rate.version for rate in rates}) != 1
+    ):
+        raise ValueError("provider price is unavailable or ambiguous")
+    return {
+        "stage": stage,
+        "provider_id": provider_id,
+        "model_id": model_id,
+        "price_version": rates[0].version,
+        "reserved_micros": sum(
+            _cost(rate.max_quantity, rate.rate_numerator, rate.rate_denominator) for rate in rates
+        ),
+        "rules": [
+            {
+                "metric": rate.metric,
+                "max_quantity": rate.max_quantity,
+                "numerator": rate.rate_numerator,
+                "denominator": rate.rate_denominator,
+            }
+            for rate in sorted(rates, key=lambda rate: rate.metric)
+        ],
+    }
+
+
 class ProviderAttemptWriter:
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -73,6 +106,20 @@ class ProviderAttemptWriter:
         """Commit an attempt before invoking the backend. No DB lock spans provider I/O."""
         with self._database.session() as session:
             budget = session.get(BridgeTenantBudget, context.tenant_id, with_for_update=True)
+            claim = (
+                session.get(BridgeAccountedRequest, context.accounted_id, with_for_update=True)
+                if context.accounted_id
+                else None
+            )
+            if context.accounted_id is not None and (
+                budget is None
+                or claim is None
+                or claim.tenant_id != context.tenant_id
+                or claim.binding_digest != context.binding_digest
+                or claim.receipt is not None
+                or claim.expires_at <= datetime.now(UTC)
+            ):
+                raise ValueError("accounted conversion claim invalid")
             rates = []
             reserved = 0
             if budget is not None:
@@ -98,11 +145,18 @@ class ProviderAttemptWriter:
                     _cost(rate.max_quantity, rate.rate_numerator, rate.rate_denominator)
                     for rate in rates
                 )
-                if (
-                    budget.blocked
-                    or budget.held_micros + budget.spent_micros + reserved > budget.limit_micros
+                if budget.blocked or (
+                    claim is None
+                    and budget.held_micros + budget.spent_micros + reserved > budget.limit_micros
                 ):
                     raise ValueError("provider conversion budget exceeded")
+                if claim is not None:
+                    expected_stage = price_stage(rates, stage, provider_id, model_id)
+                    if (
+                        expected_stage not in claim.price_stages
+                        or claim.unclaimed_micros < reserved
+                    ):
+                        raise ValueError("quoted price or allocation mismatch")
             session.execute(
                 insert(BridgeConversionRequest)
                 .values(
@@ -141,6 +195,8 @@ class ProviderAttemptWriter:
                 )
                 or 0
             )
+            if claim is not None and (sequence != (0 if stage == "OCR" else 1)):
+                raise ValueError("accounted provider replay rejected")
             attempt_id = uuid4()
             session.add(
                 BridgeProviderAttempt(
@@ -158,7 +214,10 @@ class ProviderAttemptWriter:
             )
             output_limit = None
             if budget is not None:
-                budget.held_micros += reserved
+                if claim is None:
+                    budget.held_micros += reserved
+                else:
+                    claim.unclaimed_micros -= reserved
                 session.flush()
                 snapshots = [
                     {

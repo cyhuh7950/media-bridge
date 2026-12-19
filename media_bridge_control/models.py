@@ -401,6 +401,8 @@ class BridgeTenantBudget(Base):
     )
 
     tenant_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    organization_id: Mapped[str | None] = mapped_column(String(64))
+    project_id: Mapped[str | None] = mapped_column(String(64))
     limit_micros: Mapped[int] = mapped_column(BigInteger)
     held_micros: Mapped[int] = mapped_column(BigInteger, default=0)
     spent_micros: Mapped[int] = mapped_column(BigInteger, default=0)
@@ -438,4 +440,36 @@ class BridgeCostEntry(Base):
     allocation_id: Mapped[UUID] = mapped_column(ForeignKey("bridge_budget_allocations.attempt_id"))
     operation: Mapped[str] = mapped_column(String(16))
     amount_micros: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BridgeAccountedRequest(Base):
+    __tablename__ = "bridge_accounted_requests"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "idempotency_digest"),
+        UniqueConstraint("tenant_id", "request_digest"),
+        UniqueConstraint("tenant_id", "ticket_digest"),
+        UniqueConstraint("tenant_id", "nonce_digest"),
+        UniqueConstraint("tenant_id", "allocation_id"),
+        CheckConstraint(
+            "cap_micros >= 0 AND unclaimed_micros >= 0 AND unclaimed_micros <= cap_micros"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("bridge_tenant_budgets.tenant_id"))
+    request_digest: Mapped[str] = mapped_column(String(64))
+    idempotency_digest: Mapped[str] = mapped_column(String(64))
+    binding_digest: Mapped[str] = mapped_column(String(64))
+    ticket_digest: Mapped[str] = mapped_column(String(64))
+    quote_digest: Mapped[str] = mapped_column(String(64))
+    allocation_id: Mapped[str] = mapped_column(String(64))
+    nonce_digest: Mapped[str] = mapped_column(String(64))
+    organization_id: Mapped[str] = mapped_column(String(64))
+    project_id: Mapped[str] = mapped_column(String(64))
+    cap_micros: Mapped[int] = mapped_column(BigInteger)
+    unclaimed_micros: Mapped[int] = mapped_column(BigInteger)
+    price_stages: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    receipt: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

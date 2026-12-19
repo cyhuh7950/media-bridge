@@ -14,7 +14,7 @@ from media_bridge_control.db import Database
 from media_bridge_control.models import ClientCredential
 from media_bridge_control.security import SecurityContext
 
-ALLOWED_SCOPES = frozenset({"assets:write", "mcp:invoke", "responses:invoke"})
+ALLOWED_SCOPES = frozenset({"assets:write", "mcp:invoke", "responses:invoke", "accounting:invoke"})
 
 
 class CredentialError(RuntimeError):

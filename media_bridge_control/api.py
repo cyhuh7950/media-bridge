@@ -14,7 +14,11 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from media_bridge.reasoning import reasoning_capability
-from media_bridge_control.audit import AuditEventWriter, OperationalEventWriter
+from media_bridge_control.audit import (
+    AuditEventWriter,
+    OperationalEventWriter,
+    ProviderAccountingReader,
+)
 from media_bridge_control.bootstrap import (
     AuthenticationError,
     ControlPlaneError,
@@ -106,6 +110,7 @@ def build_control_app(
     )
     audit = AuditEventWriter(service.database)
     events = OperationalEventWriter(service.database)
+    provider_accounting = ProviderAccountingReader(service.database)
     gateway = gateway_client or HttpGatewayClient()
     resolver = secret_resolver or GatewaySecretResolver()
     test_lab = TestLabService(
@@ -1170,6 +1175,12 @@ def build_control_app(
             return rejected
         return JSONResponse(await run_in_threadpool(events.list))
 
+    async def accounting_events(request: Request) -> Response:
+        _, rejected = await authorize(request, roles=frozenset({"admin", "operator", "viewer"}))
+        if rejected is not None:
+            return rejected
+        return JSONResponse(await run_in_threadpool(provider_accounting.list))
+
     return Starlette(
         routes=[
             Route("/admin/v1/health", health, methods=["GET"]),
@@ -1268,5 +1279,6 @@ def build_control_app(
             ),
             Route("/admin/v1/audit", audit_events, methods=["GET"]),
             Route("/admin/v1/events", operational_events, methods=["GET"]),
+            Route("/admin/v1/accounting/events", accounting_events, methods=["GET"]),
         ]
     )

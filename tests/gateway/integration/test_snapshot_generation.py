@@ -148,8 +148,13 @@ def test_auto_resolves_to_llm_model_not_first_analysis_model() -> None:
 
     assert _resolve_public_request({"model": "auto"}, generation)["model"] == "solar-pro4"
     assert (
-        capability_registry_from_snapshot(snapshot).resolve("solar-pro4").state
+        capability_registry_from_snapshot(snapshot).resolve("solar-pro4", snapshot.issued_at).state
         is CapabilityState.NON_VISION
+    )
+    assert (
+        capability_registry_from_snapshot(snapshot).resolve(
+            "solar-pro4", datetime(2026, 10, 24, tzinfo=UTC)
+        ).state is CapabilityState.STALE
     )
 
 

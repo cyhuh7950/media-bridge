@@ -1,6 +1,7 @@
 import { SafeApiError, safeErrorCode } from "./errors";
 
 const ADMIN_ROOTS = new Set([
+  "accounting",
   "audit",
   "auth",
   "bootstrap",

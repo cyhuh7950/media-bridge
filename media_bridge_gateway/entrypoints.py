@@ -13,6 +13,8 @@ from uuid import UUID
 
 import httpx
 import uvicorn
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from sqlalchemy import select
 from starlette.types import ASGIApp
 
@@ -39,6 +41,7 @@ from media_bridge_control.audit import OperationalEventWriter
 from media_bridge_control.db import Database
 from media_bridge_control.models import Provider
 from media_bridge_control.security import SecurityContext
+from media_bridge_gateway.accounted_v2 import AccountedV2Service
 from media_bridge_gateway.app import build_gateway_app
 from media_bridge_gateway.contracts import ResponsesDownstream
 from media_bridge_gateway.downstream import ProviderResponsesDownstream
@@ -352,9 +355,30 @@ def build_gateway_process_from_environment() -> GatewayProcess:
             v2_settings = v2_settings_from_environment(os.environ)
         except ValueError as error:
             raise GatewayConfigurationError(str(error)) from error
+        accounting = None
+        accounting_key_id = os.environ.get("MEDIA_BRIDGE_ACCOUNTING_BRIDGE_KEY_ID", "").strip()
+        if accounting_key_id:
+            if vision_provider is None or not vision_provider.model_id:
+                raise GatewayConfigurationError("accounting requires a configured Vision Provider")
+            private_key = serialization.load_pem_private_key(load_secret(
+                "MEDIA_BRIDGE_ACCOUNTING_BRIDGE_PRIVATE_KEY"
+            ).encode(), password=None)
+            public_key = serialization.load_pem_public_key(load_secret(
+                "MEDIA_BRIDGE_ACCOUNTING_EOUL_PUBLIC_KEY"
+            ).encode())
+            if (not isinstance(private_key, Ed25519PrivateKey)
+                    or not isinstance(public_key, Ed25519PublicKey)):
+                raise GatewayConfigurationError("accounting requires Ed25519 keys")
+            accounting = AccountedV2Service(
+                db, bridge_key_id=accounting_key_id, bridge_key=private_key,
+                ticket_keys={_required("MEDIA_BRIDGE_ACCOUNTING_EOUL_KEY_ID"): public_key},
+                ocr_provider=str(ocr_provider.id), vision_provider=str(vision_provider.id),
+                vision_model=vision_provider.model_id,
+            )
         app = build_gateway_app(
             runtime=runtime,
             event_sink=PersistentGatewayEventSink(OperationalEventWriter(db)),
+            accounting=accounting,
             v2_settings=v2_settings,
             v2_allowed_hosts=tuple(
                 host.strip()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import hashlib
 import json
@@ -9,6 +10,7 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from typing import Any
 from uuid import uuid4
 
 from mcp.server.transport_security import TransportSecuritySettings
@@ -19,6 +21,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import BaseRoute, Mount, Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from media_bridge.accounting_v1 import AccountingBinding, SignedAccountingEnvelope
 from media_bridge.assets import AssetAccessError, AssetStore
 from media_bridge.config_snapshot import SnapshotVerificationError
 from media_bridge.contracts import (
@@ -35,7 +38,7 @@ from media_bridge.contracts_v2 import (
     provider_call_allowed,
 )
 from media_bridge.mcp_server import build_mcp_server
-from media_bridge.mcp_v2_server import build_mcp_v2_server
+from media_bridge.mcp_v2_server import AccountingTools, build_mcp_v2_server
 from media_bridge.openai_chat import (
     ChatNormalizationError,
     chat_request_to_responses,
@@ -44,6 +47,7 @@ from media_bridge.openai_chat import (
 )
 from media_bridge.preparation_v2 import V2Preparer, V2Settings
 from media_bridge.service import MediaBridgeService
+from media_bridge_gateway.accounted_v2 import AccountedV2Service
 from media_bridge_gateway.auth import CredentialAuthenticationError
 from media_bridge_gateway.contracts import DataPlaneSubject, DownstreamError
 from media_bridge_gateway.events import (
@@ -413,6 +417,7 @@ def build_gateway_app(
     snapshot_reloader: SnapshotFileReloader | None = None,
     v2_allowed_hosts: tuple[str, ...] = (),
     v2_settings: V2Settings | None = None,
+    accounting: AccountedV2Service | None = None,
 ) -> ASGIApp:
     if min(max_upload_bytes, max_prepare_body_bytes, max_responses_body_bytes) < 1:
         raise ValueError("Gateway body limits must be positive")
@@ -693,6 +698,10 @@ def build_gateway_app(
     active_event_sink = event_sink or NullGatewayEventSink()
 
     async def prepare_v2(request: InteropV2Request, tenant_id: str) -> InteropV2Result:
+        subject = current_subject.get()
+        if (accounting is not None and subject and "accounting:invoke" in subject.scopes
+                and request.mode == "eoul"):
+            raise ValueError("accounted Eoul conversion requires a signed ticket")
         started = monotonic()
         context = current_provider_request.get()
         token = None
@@ -731,7 +740,44 @@ def build_gateway_app(
         )
         return result
 
-    v2_server = build_mcp_v2_server(prepare_v2, tenant_provider=_tenant_provider)
+    def accounting_context() -> tuple[str, int]:
+        subject, generation = current_subject.get(), current_generation.get()
+        if subject is None or generation is None or "accounting:invoke" not in subject.scopes:
+            raise ValueError("accounting scope unavailable")
+        return subject.tenant_id, generation.version
+
+    async def quote_accounting(binding: AccountingBinding) -> dict[str, Any]:
+        try:
+            tenant, revision = accounting_context()
+            assert accounting is not None
+            quote = await asyncio.to_thread(accounting.quote, binding, tenant, revision)
+            return {"state": "QUOTED", "quote": quote.model_dump(mode="json")}
+        except Exception:
+            return {"state": "ACCOUNTING_REJECTED"}
+
+    async def prepare_accounted(request: InteropV2Request, quote: SignedAccountingEnvelope,
+                                ticket: SignedAccountingEnvelope) -> dict[str, Any]:
+        try:
+            tenant, revision = accounting_context()
+            assert accounting is not None
+            return await accounting.prepare(request, quote, ticket, tenant_id=tenant,
+                                            policy_revision=revision, convert=preparer.prepare)
+        except Exception:
+            return {"state": "ACCOUNTING_REJECTED", "result": None, "receipt": None}
+
+    async def get_accounting_receipt(idempotency_digest: str) -> dict[str, Any]:
+        try:
+            tenant, _revision = accounting_context()
+            assert accounting is not None
+            return await asyncio.to_thread(accounting.receipt, idempotency_digest, tenant)
+        except Exception:
+            return {"state": "ACCOUNTING_REJECTED", "receipt": None}
+
+    tools = (
+        AccountingTools(quote_accounting, prepare_accounted, get_accounting_receipt)
+        if accounting else None
+    )
+    v2_server = build_mcp_v2_server(prepare_v2, tenant_provider=_tenant_provider, accounting=tools)
     v2_app = v2_server.streamable_http_app(
         streamable_http_path="/mcp/v2",
         json_response=True,

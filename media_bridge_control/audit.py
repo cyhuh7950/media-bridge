@@ -10,7 +10,14 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 
 from media_bridge_control.db import Database
-from media_bridge_control.models import AuditEvent, OperationalEvent
+from media_bridge_control.models import (
+    AuditEvent,
+    BridgeBudgetAllocation,
+    BridgeConversionRequest,
+    BridgeProviderAttempt,
+    BridgeUsageEvent,
+    OperationalEvent,
+)
 from media_bridge_control.redaction import redact_details
 
 
@@ -146,3 +153,57 @@ class OperationalEventWriter:
                 }
                 for row in rows
             ]
+
+
+class ProviderAccountingReader:
+    """Redacted read-only execution view for existing management roles."""
+
+    def __init__(self, database: Database) -> None:
+        self._database = database
+
+    def list(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        with self._database.session() as session:
+            rows = session.execute(
+                select(BridgeConversionRequest, BridgeProviderAttempt, BridgeBudgetAllocation)
+                .join(
+                    BridgeProviderAttempt,
+                    BridgeProviderAttempt.conversion_request_id == BridgeConversionRequest.id,
+                )
+                .outerjoin(
+                    BridgeBudgetAllocation,
+                    BridgeBudgetAllocation.attempt_id == BridgeProviderAttempt.id,
+                )
+                .order_by(BridgeProviderAttempt.sent_at.desc(), BridgeProviderAttempt.id)
+                .limit(max(1, min(limit, 500)))
+            ).all()
+            result = []
+            for request, attempt, allocation in rows:
+                usage = {
+                    row.metric: row.value
+                    for row in session.scalars(
+                        select(BridgeUsageEvent).where(BridgeUsageEvent.attempt_id == attempt.id)
+                    )
+                }
+                result.append(
+                    {
+                        "tenant_id": request.tenant_id,
+                        "request_digest": request.canonical_request_digest,
+                        "attempt_id": str(attempt.id),
+                        "stage": attempt.stage,
+                        "provider_id": attempt.provider_id,
+                        "model_id": attempt.model_id,
+                        "state": attempt.state,
+                        "usage_status": attempt.usage_status,
+                        "usage": usage,
+                        "price_version": allocation.price_version if allocation else None,
+                        "accounting_state": allocation.state if allocation else "UNPRICED",
+                        "reserved_micros": allocation.reserved_micros if allocation else None,
+                        "calculated_micros": allocation.calculated_micros if allocation else None,
+                        "provider_billed_micros": allocation.provider_billed_micros
+                        if allocation
+                        else None,
+                        "retained_micros": allocation.retained_micros if allocation else None,
+                        "sent_at": attempt.sent_at.isoformat(),
+                    }
+                )
+            return result
