@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
+import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from sqlalchemy import select
 from starlette.testclient import TestClient
@@ -41,7 +42,7 @@ def test_signed_quote_claim_receipt_and_no_replay(migrated_postgres: str, tmp_pa
         session.add(
             BridgeTenantBudget(
                 tenant_id="client-gateway-client",
-                limit_micros=20000,
+                limit_micros=40000,
                 organization_id="org",
                 project_id="project",
             )
@@ -237,6 +238,72 @@ def test_signed_quote_claim_receipt_and_no_replay(migrated_postgres: str, tmp_pa
         assert {row["provider_billed_micros"] for row in view} == {None}
         assert {row["accounting_state"] for row in view} == {"SETTLED"}
         assert "ERROR 104" not in repr(view)
+        # Simulate loss of the process after the durable claim but before any upstream call.
+        interrupted_request = InteropV2Request.model_validate(
+            {**request, "request_id": "interrupted-request", "idempotency_key": "interrupted-key"}
+        )
+        interrupted_binding = request_binding(interrupted_request)
+        interrupted_quote = accounting.quote(interrupted_binding, "client-gateway-client", 1)
+        interrupted_ticket = ticket.model_copy(
+            update={
+                "binding_digest": accounting_digest(interrupted_binding.model_dump(mode="json")),
+                "quote_digest": accounting_digest(interrupted_quote.model_dump(mode="json")),
+                "allocation_id": "interrupted-allocation",
+                "nonce": "interrupted-nonce",
+                "issued_at_ms": interrupted_quote.payload["issued_at_ms"],
+                "expires_at_ms": interrupted_quote.payload["expires_at_ms"],
+            }
+        )
+        interrupted_signed = sign_accounting(interrupted_ticket, "eoul", eoul_key)
+
+        async def interrupted_convert(*_args):
+            raise RuntimeError("simulated process loss before transport")
+
+        with pytest.raises(RuntimeError, match="simulated process loss"):
+            asyncio.run(
+                accounting.prepare(
+                    interrupted_request,
+                    interrupted_quote,
+                    interrupted_signed,
+                    tenant_id="client-gateway-client",
+                    policy_revision=1,
+                    convert=interrupted_convert,
+                )
+            )
+        restarted = AccountedV2Service(
+            database,
+            bridge_key_id="bridge",
+            bridge_key=bridge_key,
+            ticket_keys={"eoul": eoul_key.public_key()},
+            ocr_provider="ocr",
+            vision_provider="vision",
+            vision_model="vision-model",
+        )
+        assert (
+            restarted.receipt(binding.idempotency_digest, "client-gateway-client")["receipt"]
+            == receipt
+        )
+        assert restarted.receipt(
+            interrupted_binding.idempotency_digest, "client-gateway-client"
+        ) == {
+            "state": "HOLD",
+            "receipt": None,
+        }
+        held = asyncio.run(
+            restarted.prepare(
+                interrupted_request,
+                interrupted_quote,
+                interrupted_signed,
+                tenant_id="client-gateway-client",
+                policy_revision=1,
+                convert=interrupted_convert,
+            )
+        )
+        assert held == {"state": "HOLD", "result": None, "receipt": None}
+        assert calls == ["ocr.test", "vision.test"]
+        with database.session() as session:
+            budget = session.get(BridgeTenantBudget, "client-gateway-client")
+            assert budget.spent_micros == 10060 and budget.held_micros == 11200
     finally:
         asyncio.run(http.aclose())
         database.close()
