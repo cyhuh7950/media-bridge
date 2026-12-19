@@ -604,3 +604,12 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 검증: 1/100 시간 축척, 실제 Solar 어댑터의 로컬 MockTransport로 55/62초→504, 80/62초→200, 80/86초→504, OCR 16초+모델 76초에 프록시 90초→504 및 115초→200을 확인했다. 프록시 경과 시간은 대역 deadline으로 모사했으며 실제 Nginx 구문 검사는 별도 수행했다. HTTP 연결·쓰기·풀 설정 유지 및 504/429/502 회귀를 포함한 테스트 122개 통과. 첫 회귀 실행은 로컬 소켓 제한으로 120개 통과/1개 연결 실패, 허용된 루프백에서 재실행 성공했다.
 - 로컬 Docker Compose 렌더링에서 Data 80초, 복귀 환경변수 55초 및 Control 미적용을 확인했다. 로컬 격리 Nginx 1.27의 두 호스트 구성에서 `nginx -t` 성공. 운영 NPM 전체 생성 설정에서의 구문·유효값 확인은 적용 전 필수 항목이다.
 - 판정: 로컬 설정·배포 후보 검증 완료. 운영 적용 승인·실제 모델 호출·운영 Gateway/NPM 재시작·Daon2-RAG Worker 변경·시험 A/B 재실행은 미수행이다. 실제 Solar 응답이 80초 내 완료되는지는 미검증이다. 다음은 신산님 승인 후 해당 두 설정만 반영하고 원래 55/90초 설정 및 이미지 복귀에 필요한 근거를 보존하는 작업이다.
+
+## 2026-12-19 — Solar 80초·Gateway 전용 프록시 115초 운영 반영
+
+- 담당 어울(Codex). 신산님 승인 인계에 따라 후보 `7bdc20f`의 회귀 테스트 122개를 재확인하고 PR #18을 `ca3501d`로 main에 병합했다. 서버에서 해당 main의 Gateway 소스가 운영 이미지 `521da2f`와 동일함을 확인했다.
+- sinsan-server의 Data Compose 환경값 55→80초로 변경해 Data 서비스만 재기동했다. 기존 이미지 `media-bridge-data:0.1.0-sinsan-521da2f`의 image ID를 유지했다.
+- NPM Proxy Host 25(`media-bridge-gateway.sinsan.kr`)의 비어 있던 Advanced 설정을 `proxy_read_timeout 115s;`로 변경했다. NPM 자체 생성 함수로 생성한 실제 설정은 해당 지시어만 추가됐고 `nginx -t`와 reload가 성공했다. 공통 90초 설정을 유지했다.
+- 검증: Data 컨테이너 환경값 80초 및 healthy, 공개 Gateway 모델 목록 비인증 401 및 Control 공개 페이지 200. Control 컨테이너 ID·이미지·시작 시각, 타 Proxy Host 설정 파일 해시와 DB 행 해시 모두 동일하다. 실제 모델 호출 0건.
+- 복귀: 서버 `/home/ubuntu/deploy/media-bridge/rollback-timeout-80-ca3501d`에 원래 Compose, Proxy Host 25 생성 설정, 원래 Advanced 값과 수정 시각 및 비교 근거를 보존했다. 복귀 시 해당 호스트만 원래 Advanced/생성 설정 복원 → Nginx 구문 검사·reload → 기존 Compose 복원 및 동일 521da2f Data 이미지 재기동 → 55초/90초·health·HTTPS 확인 순서로 진행한다.
+- 판정: 운영 설정·기동 확인 완료. Daon2-RAG Worker 120초 및 ysna는 변경하지 않았다. 원본 16쪽의 실제 재시험과 80초 내 Solar 완료 여부는 해당 Daon2-RAG 담당의 검증 범위다.
