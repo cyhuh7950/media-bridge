@@ -596,3 +596,11 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 배포 확인: 코드 `521da2f`, 이미지 ID `sha256:c3bb641daa36597165bee244467a493efb8eb6215d7ea54f974532f02eb16ca0`. Gateway healthy, 운영 컨테이너 환경값 55초, 공개 HTTPS `/v1/models`의 비인증 401 확인.
 - 롤백: 서버 배포 폴더의 `compose.sinsan.yaml.pre-timeout-521da2f`를 복원하고 기존 이미지 `media-bridge-data:0.1.0-sinsan-13b23da`로 Data 서비스만 다시 시작한다. 실제 약관의 3쪽 재처리는 미검증이다.
 - 저장소 통합 전 Gateway 단위 및 MCP 회귀 테스트 105개 통과. PR #17에 운영 배포 근거와 인수 미검증 범위를 기록했다.
+
+## 2026-12-19 — Solar 80초·Gateway 프록시 115초 로컬 인수 후보
+
+- 담당 어울(Codex). Daon2-RAG 인계 수락. 기준 main `52162fb`; 근거는 Daon2-RAG `docs/WORK_STATUS.md`의 2026-12-19 모델 단계 제한시간 분석(커밋 `7926b17a`). 16쪽 요청에서 57.424초 HTTP 504, 동일 시각 Gateway의 `downstream_timeout`/57.141초 로그를 인계받았다. 운영 55초·NPM 90초·Worker 120초는 인계 당시 값이다.
+- 변경: `deploy/compose.gateway-timeout.yaml`의 Data 전용 모델 설정 기본값 80초, `deploy/nginx/media-bridge-gateway-timeout.conf`의 해당 공개 Gateway 호스트 전용 115초 지시어, `docs/install/docker-compose.md`의 적용·복귀 절차 및 관련 테스트 2개. Gateway 코드 기본값 30초와 OCR·다른 Provider 설정은 유지한다.
+- 검증: 1/100 시간 축척, 실제 Solar 어댑터의 로컬 MockTransport로 55/62초→504, 80/62초→200, 80/86초→504, OCR 16초+모델 76초에 프록시 90초→504 및 115초→200을 확인했다. 프록시 경과 시간은 대역 deadline으로 모사했으며 실제 Nginx 구문 검사는 별도 수행했다. HTTP 연결·쓰기·풀 설정 유지 및 504/429/502 회귀를 포함한 테스트 122개 통과. 첫 회귀 실행은 로컬 소켓 제한으로 120개 통과/1개 연결 실패, 허용된 루프백에서 재실행 성공했다.
+- 로컬 Docker Compose 렌더링에서 Data 80초, 복귀 환경변수 55초 및 Control 미적용을 확인했다. 로컬 격리 Nginx 1.27의 두 호스트 구성에서 `nginx -t` 성공. 운영 NPM 전체 생성 설정에서의 구문·유효값 확인은 적용 전 필수 항목이다.
+- 판정: 로컬 설정·배포 후보 검증 완료. 운영 적용 승인·실제 모델 호출·운영 Gateway/NPM 재시작·Daon2-RAG Worker 변경·시험 A/B 재실행은 미수행이다. 실제 Solar 응답이 80초 내 완료되는지는 미검증이다. 다음은 신산님 승인 후 해당 두 설정만 반영하고 원래 55/90초 설정 및 이미지 복귀에 필요한 근거를 보존하는 작업이다.

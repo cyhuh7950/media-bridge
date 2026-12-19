@@ -33,3 +33,13 @@ Secret은 DB 컨테이너 UID `999`, 애플리케이션 UID `10001`, mode `0400`
 5. 첫 snapshot 뒤 `media-bridge-data`를 기동한다. snapshot이 없거나 손상되면 ready가 되지 않는다.
 
 DB port는 publish하지 않는다. `deploy/compose.test.yaml`은 격리 시험 전용이며 운영에 사용하지 않는다.
+
+## Gateway Solar 응답 시간 보완 후보 (2026-12-19)
+
+- 기존 배포형 Gateway의 모델 호출 제한을 55초에서 80초로, 해당 공개 Gateway 도메인의 프록시 읽기 제한을 90초에서 115초로 올리는 설정 후보다. Daon2-RAG Worker 제한은 120초다. OCR과 다른 Provider의 기존 HTTP 설정은 유지한다.
+- `deploy/compose.gateway-timeout.yaml`은 기존 Compose에 합치는 Data 서비스 전용 overlay다. 현재 사용 중인 이미지 태그를 `MEDIA_BRIDGE_GATEWAY_IMAGE`에 지정하고, 기존 환경에서 `MEDIA_BRIDGE_MODEL_READ_TIMEOUT_SECONDS`가 55로 설정돼 있으면 승인된 적용 시 80으로 명시한다. 별도 지정이 없으면 overlay 기본값은 80이다. Gateway 자체의 환경변수 미지정 기본값은 30초다.
+- `deploy/nginx/media-bridge-gateway-timeout.conf`의 지시어는 `media-bridge-gateway.sinsan.kr` Proxy Host의 Advanced 설정에만 적용한다. 기존 Advanced 설정과 location별 override 유무를 확인하고 중복 지시어 없이 통합한다. 관리 콘솔 호스트 또는 NPM 공통 설정에 적용하지 않는다.
+- 운영 적용 승인 전에는 로컬 Compose 렌더링과 Nginx 구문 검사를 수행한다. 승인 후 원래 Compose와 해당 Proxy Host Advanced 값을 보존하고 현재 이미지 ID와 설정값을 기록한다. Gateway 설정을 렌더링해 Data 서비스만 대상인지 확인하고, NPM은 설정 검사 후 적용한다. Gateway 컨테이너의 80초 환경값, 해당 호스트의 유효 115초 읽기 제한, health와 인증 동작을 확인한다.
+- 복귀 시 원래 Compose 및 Proxy Host Advanced 값을 그대로 복원하고 Gateway Data 서비스만 재시작한다. 기존 55초/90초, health와 인증 동작을 확인한다. 외부 모델 호출 및 원본 약관 시험 A/B는 별도 승인 후 실행한다.
+
+115초와 120초는 각각 프록시 읽기 제한 및 호출 측 제한이다. 실제 요청 전체의 완료를 보장하지 않으며 OCR·대기·전송 등 여유 시간을 포함한 운영 실측이 필요하다.
