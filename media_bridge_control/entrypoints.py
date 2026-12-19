@@ -13,7 +13,7 @@ from media_bridge_control.db import Database
 from media_bridge_control.runtime import build_control_runtime
 from media_bridge_control.settings import ControlSettings
 
-EXPECTED_MIGRATION_HEAD = "0018_bridge_accounted_requests"
+EXPECTED_MIGRATION_HEAD = "0019_accounted_receipt_recovery"
 
 
 class MigrationStateError(RuntimeError):

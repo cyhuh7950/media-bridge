@@ -333,11 +333,32 @@ class ProviderAttemptWriter:
                         )
                 else:
                     allocation.state = "OVER_CAP" if over_cap else "HOLD"
+                    # Capture measured usage exactly once, holding the remaining allowance
+                    # for usage that has not been measured. Never turn unknown usage into zero.
+                    outstanding = max(
+                        allocation.reserved_micros - calculated,
+                        sum(
+                            _cost(rule["max_quantity"], rule["numerator"], rule["denominator"])
+                            for rule in rules
+                            if rule["metric"] not in evidence.metrics
+                        ),
+                    )
+                    budget.held_micros += outstanding - allocation.reserved_micros
+                    budget.spent_micros += calculated
+                    allocation.retained_micros = outstanding
+                    if known:
+                        session.add(
+                            BridgeCostEntry(
+                                allocation_id=attempt_id,
+                                operation="CAPTURE",
+                                amount_micros=calculated,
+                            )
+                        )
                     session.add(
                         BridgeCostEntry(
                             allocation_id=attempt_id,
                             operation="HOLD",
-                            amount_micros=allocation.reserved_micros,
+                            amount_micros=outstanding,
                         )
                     )
                 if over_cap:

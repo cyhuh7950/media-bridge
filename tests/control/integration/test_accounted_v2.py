@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 from sqlalchemy import select
 from starlette.testclient import TestClient
 
@@ -35,7 +39,9 @@ from tests.gateway.integration.test_mcp_v2 import BASE_URL, rpc
 from tests.gateway.integration.test_mcp_v2_prepare import SETTINGS, v2_request
 
 
-def test_signed_quote_claim_receipt_and_no_replay(migrated_postgres: str, tmp_path: Path) -> None:
+def test_signed_quote_claim_receipt_and_no_replay(
+    migrated_postgres: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     database = Database(migrated_postgres)
     now = datetime.now(UTC)
     with database.session() as session:
@@ -259,17 +265,53 @@ def test_signed_quote_claim_receipt_and_no_replay(migrated_postgres: str, tmp_pa
         async def interrupted_convert(*_args):
             raise RuntimeError("simulated process loss before transport")
 
-        with pytest.raises(RuntimeError, match="simulated process loss"):
-            asyncio.run(
-                accounting.prepare(
-                    interrupted_request,
-                    interrupted_quote,
-                    interrupted_signed,
-                    tenant_id="client-gateway-client",
-                    policy_revision=1,
-                    convert=interrupted_convert,
-                )
-            )
+        child_source = """
+import asyncio, json, os, sys
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from media_bridge.accounting_v1 import SignedAccountingEnvelope
+from media_bridge.contracts_v2 import InteropV2Request
+from media_bridge_control.db import Database
+from media_bridge_gateway.accounted_v2 import AccountedV2Service
+data = json.load(sys.stdin)
+bridge = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(data["bridge"]))
+eoul = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(data["eoul"]))
+db = Database(data["database"])
+service = AccountedV2Service(
+    db, bridge_key_id="bridge", bridge_key=bridge,
+    ticket_keys={"eoul": eoul.public_key()}, ocr_provider="ocr",
+    vision_provider="vision", vision_model="vision-model",
+)
+async def terminate(*args):
+    os._exit(91)
+asyncio.run(service.prepare(
+    InteropV2Request.model_validate(data["request"]),
+    SignedAccountingEnvelope.model_validate(data["quote"]),
+    SignedAccountingEnvelope.model_validate(data["ticket"]),
+    tenant_id="client-gateway-client", policy_revision=1, convert=terminate,
+))
+"""
+        process = subprocess.run(  # noqa: S603 - fixed interpreter and static synthetic child program
+            [sys.executable, "-c", child_source],
+            input=json.dumps(
+                {
+                    "database": migrated_postgres,
+                    "bridge": bridge_key.private_bytes(
+                        Encoding.Raw, PrivateFormat.Raw, NoEncryption()
+                    ).hex(),
+                    "eoul": eoul_key.private_bytes(
+                        Encoding.Raw, PrivateFormat.Raw, NoEncryption()
+                    ).hex(),
+                    "request": interrupted_request.model_dump(mode="json"),
+                    "quote": interrupted_quote.model_dump(mode="json"),
+                    "ticket": interrupted_signed.model_dump(mode="json"),
+                }
+            ),
+            text=True,
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+        assert process.returncode == 91
         restarted = AccountedV2Service(
             database,
             bridge_key_id="bridge",
@@ -304,6 +346,25 @@ def test_signed_quote_claim_receipt_and_no_replay(migrated_postgres: str, tmp_pa
         with database.session() as session:
             budget = session.get(BridgeTenantBudget, "client-gateway-client")
             assert budget.spent_micros == 10060 and budget.held_micros == 11200
+
+        class Later(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.now(tz) + timedelta(minutes=2)
+
+        monkeypatch.setattr("media_bridge_gateway.accounted_v2.datetime", Later)
+        restored = restarted.receipt(
+            interrupted_binding.idempotency_digest, "client-gateway-client"
+        )
+        assert restored["state"] == "FAILED"
+        assert restored["receipt"]["payload"]["retained_micros"] == 0
+        assert restored == restarted.receipt(
+            interrupted_binding.idempotency_digest, "client-gateway-client"
+        )
+        assert calls == ["ocr.test", "vision.test"]
+        with database.session() as session:
+            budget = session.get(BridgeTenantBudget, "client-gateway-client")
+            assert budget.spent_micros == 10060 and budget.held_micros == 0
     finally:
         asyncio.run(http.aclose())
         database.close()

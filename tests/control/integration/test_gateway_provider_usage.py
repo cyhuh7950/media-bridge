@@ -45,6 +45,7 @@ from tests.gateway.integration.test_mcp_v2_prepare import SETTINGS, v2_request
         "priced_vision_timeout",
         "priced_deny",
         "priced_missing_usage",
+        "priced_partial_usage",
         "priced_over_cap",
     ],
 )
@@ -105,6 +106,8 @@ def test_provider_usage_persists_without_original_body(
                 "prompt_tokens": 1001 if case == "over_cap" else 42,
                 "completion_tokens": 9,
             }
+            if case == "partial_usage":
+                del payload["usage"]["completion_tokens"]
         return httpx.Response(200, json=payload)
 
     upstream = httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -195,7 +198,11 @@ def test_provider_usage_persists_without_original_body(
                 assert attempts[0].state == "CONFIRMED_SUCCESS"
                 assert attempts[0].usage_status == "MEASURED"
                 assert attempts[1].usage_status == (
-                    "MEASURED" if case in {"success", "over_cap"} else "UNKNOWN"
+                    "MEASURED"
+                    if case in {"success", "over_cap"}
+                    else "PARTIAL"
+                    if case == "partial_usage"
+                    else "UNKNOWN"
                 )
                 assert attempts[1].state == (
                     "OUTCOME_UNKNOWN" if case == "vision_timeout" else "CONFIRMED_SUCCESS"
@@ -206,6 +213,8 @@ def test_provider_usage_persists_without_original_body(
             assert usage == (
                 {"pages": 1, "input_tokens": 1001 if case == "over_cap" else 42, "output_tokens": 9}
                 if case in {"success", "over_cap"}
+                else {"pages": 1, "input_tokens": 42}
+                if case == "partial_usage"
                 else {}
                 if case == "ocr_timeout"
                 else {"pages": 1}
@@ -225,6 +234,11 @@ def test_provider_usage_persists_without_original_body(
                 elif case == "over_cap":
                     assert allocations[1].state == "OVER_CAP" and budget.blocked
                     assert budget.spent_micros == 11019 and budget.held_micros == 0
+                elif case == "partial_usage":
+                    assert allocations[1].state == "HOLD"
+                    assert allocations[1].calculated_micros == 42
+                    assert allocations[1].retained_micros == 1158
+                    assert budget.spent_micros == 10042 and budget.held_micros == 1158
                 else:
                     assert allocations[1].state == "HOLD"
                     assert allocations[1].calculated_micros is None

@@ -470,6 +470,8 @@ class BridgeAccountedRequest(Base):
     cap_micros: Mapped[int] = mapped_column(BigInteger)
     unclaimed_micros: Mapped[int] = mapped_column(BigInteger)
     price_stages: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    quote_payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    ticket_payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     receipt: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

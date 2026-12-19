@@ -207,6 +207,8 @@ class AccountedV2Service:
                     cap_micros=ticket.cap_micros,
                     unclaimed_micros=ticket.cap_micros,
                     price_stages=quote.price_stages,
+                    quote_payload=quote.model_dump(mode="json"),
+                    ticket_payload=ticket.model_dump(mode="json"),
                     expires_at=datetime.fromtimestamp(ticket.expires_at_ms / 1000, UTC),
                 )
             )
@@ -218,7 +220,7 @@ class AccountedV2Service:
         claim_id: UUID,
         quote: AccountingQuote,
         ticket: AccountingTicket,
-        result: InteropV2Result,
+        result: InteropV2Result | None,
     ) -> SignedAccountingEnvelope:
         with self._database.session() as session:
             budget = session.get(BridgeTenantBudget, ticket.tenant_id, with_for_update=True)
@@ -245,6 +247,11 @@ class AccountedV2Service:
                     .order_by(BridgeProviderAttempt.sequence)
                 )
             )
+            if result is None and (
+                claim.expires_at > datetime.now(UTC)
+                or any(attempt.state == "SEND_STARTED" for attempt, _ in rows)
+            ):
+                raise ValueError("accounted request still uncertain")
             attempts: list[dict[str, Any]] = []
             for attempt, allocation in rows:
                 usage = {
@@ -274,7 +281,8 @@ class AccountedV2Service:
             claim.unclaimed_micros = 0
             retained = sum(attempt["retained_micros"] for attempt in attempts)
             complete = (
-                provider_call_allowed(result)
+                result is not None
+                and provider_call_allowed(result)
                 and [a["stage"] for a in attempts] == ["OCR", "VISION"]
                 and all(a["state"] == "SETTLED" for a in attempts)
             )
@@ -292,7 +300,7 @@ class AccountedV2Service:
                 cap_micros=claim.cap_micros,
                 state="PREPARED" if complete else "HOLD" if retained else "FAILED",
                 prepared_digest=accounting_digest(result.model_dump(mode="json"))
-                if complete
+                if complete and result is not None
                 else None,
                 calculated_micros=sum(calculated)
                 if calculated and all(v is not None for v in calculated)
@@ -316,8 +324,24 @@ class AccountedV2Service:
             )
             if row is None:
                 return {"state": "NOT_FOUND", "receipt": None}
-            state = row.receipt["payload"]["state"] if row.receipt is not None else "HOLD"
-            return {"state": state, "receipt": row.receipt}
+            if row.receipt is not None:
+                return {"state": row.receipt["payload"]["state"], "receipt": row.receipt}
+            if (
+                row.expires_at > datetime.now(UTC)
+                or row.quote_payload is None
+                or row.ticket_payload is None
+            ):
+                return {"state": "HOLD", "receipt": None}
+            claim_id = row.id
+            quote = AccountingQuote.model_validate(row.quote_payload)
+            ticket = AccountingTicket.model_validate(row.ticket_payload)
+        # Expired claims with no executing attempt can be closed using durable evidence only.
+        # A send with an unknown outcome remains held and is never replayed.
+        try:
+            signed = self._finalize(claim_id, quote, ticket, None).model_dump(mode="json")
+        except ValueError:
+            return {"state": "HOLD", "receipt": None}
+        return {"state": signed["payload"]["state"], "receipt": signed}
 
     async def prepare(
         self,
