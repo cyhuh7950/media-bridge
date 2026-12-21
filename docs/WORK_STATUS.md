@@ -685,3 +685,10 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 담당 어울(Codex). 신산님 지시에 따라 최종 인수 기록 PR #25의 병합 main `7ccd1d3`과 원격 main의 커밋·소스 트리·WORK_STATUS Git 객체 일치, ahead/behind 0/0, 원격 branch main 하나 및 추가 worktree 0개를 확인했다.
 - 실제 sinsan-server Data `9033e898` healthy, Control `3b00750` healthy, 모델 80초 및 Gateway NPM 115초를 재확인했다. 운영 소스와 최종 기록용 main의 차이는 문서 기록이다. 앞선 724 PASS/6 SKIP/0 FAIL과 Claude Desktop 실제 응답 PASS를 최종 검증 근거로 유지한다. 신규 공급자 호출 및 운영 변경 0건.
 - 이전 테스트 임시 DB/파일 부재 확인, 빈 작업 폴더 및 이번 작업의 이용 중인 컨테이너가 없는 로컬 QA 이미지 정리 완료. 기존 개발환경(.env, .venv, web/node_modules)과 운영 복귀 이미지는 보존했다. 이 기록의 문서 전용 PR 병합 후 해당 branch/worktree를 정리하고 로컬·원격 main 및 clean 상태를 최종 확인한다.
+
+### 2026-12-21 — WSL-server 이전 배포 및 검증 산출물 정리
+
+- 담당 어울(Codex). 신산님 지시에 따라 WSL-server의 이전 `/home/daon/deploy/media-bridge-runtime` 체크아웃(`f61eae6`, 6.3MB)과 Secret 필요성을 확인했다. 해당 Secret 6개 모두 별도 `/home/daon/deploy/media-bridge/deploy/secrets`의 동일 이름 파일과 바이트 동일하며, 이전 체크아웃과 로컬 작업 branch의 커밋은 현재 main 이력에 포함되고 release 태그도 원격에 보존됨을 확인했다. Secret 원문과 해시 값은 출력하지 않았다.
+- 두 과거 소스 경로를 참조하는 활성 서비스·Docker mount가 없으며, WSL의 활성 Eoul relay는 별도 `~/.local/bin` 스크립트를 사용하고 설치형 runtime은 중지 상태였다. 현재 sinsan-server Data/Control은 자체 로컬 Secret 및 볼륨을 사용하고 모두 healthy였다.
+- 중복 Secret을 포함한 이전 runtime 체크아웃, 별도 과거 소스의 미사용 venv/pytest·mypy·Ruff 캐시, build·egg-info·web/dist·Python 캐시, 해당 작업의 /tmp 전용 QA 경로 5개를 삭제했다. 삭제 디렉터리 50개, 남은 과거 소스 용량 301MB→20MB, Git clean, /tmp 대상 0개 확인.
+- 복구를 위해 WSL의 과거 `media-bridge` 소스(`2ddfafaa`, 원격 보존 태그 `archive/gateway-private-http-diagnostics-20261027`), 이전 Secret 6개, .env와 DB·assets·snapshots 볼륨, 설치형 설정 및 활성 Eoul relay를 보존했다. 정리 후 relay active, sinsan-server Data/Control healthy 확인. 별도 지속 데이터 삭제·운영 변경·모델 호출은 수행하지 않았다.
