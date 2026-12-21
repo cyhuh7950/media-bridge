@@ -58,7 +58,7 @@ def test_signed_quote_claim_receipt_and_no_replay(
                 project_id="project",
             )
         )
-        for provider, model, metric, rate, cap in (
+        for provider, model, metric, rate, quantity_cap in (
             ("ocr", "document-parse", "pages", 10000, 1),
             ("vision", "vision-model", "input_tokens", 1, 1000),
             ("vision", "vision-model", "output_tokens", 2, 100),
@@ -71,7 +71,7 @@ def test_signed_quote_claim_receipt_and_no_replay(
                     metric=metric,
                     rate_numerator=rate,
                     rate_denominator=1,
-                    max_quantity=cap,
+                    max_quantity=quantity_cap,
                     valid_from=now - timedelta(minutes=1),
                     valid_until=now + timedelta(minutes=10),
                 )
