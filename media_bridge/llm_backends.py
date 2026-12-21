@@ -62,6 +62,17 @@ class _ProviderTextBackend:
     ) -> AnalysisResult:
         if self._protocol not in {"openai-chat-completions", "openai-responses"}:
             return AnalysisResult(BackendStatus.FAILURE, error_code="unsupported_options")
+        # Solar's standard chat endpoint is stateless and has no store option.
+        if (
+            options.store is False
+            and self._catalog_id != "openai"
+            and (
+                self._catalog_id != "upstage-solar"
+                or self._endpoint != "https://api.upstage.ai/v1/chat/completions"
+                or self._model not in {"solar-pro3", "solar-pro4"}
+            )
+        ):
+            return AnalysisResult(BackendStatus.FAILURE, error_code="unsupported_options")
         return await self._analyze(context=context, user_request=user_request, options=options)
 
     async def _analyze(
@@ -98,6 +109,8 @@ class _ProviderTextBackend:
                 "messages": [{"role": "user", "content": prompt}],
             }
         if options is not None:
+            if options.store is False and self._catalog_id == "openai":
+                payload["store"] = False
             if self._protocol == "openai-chat-completions":
                 if options.instructions is not None:
                     payload["messages"][0]["content"] = options.instructions

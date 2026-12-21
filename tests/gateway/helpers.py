@@ -15,7 +15,7 @@ from PIL import Image
 
 from media_bridge.acquisition import MediaAcquirer
 from media_bridge.assets import AssetStore
-from media_bridge.backends import BackendStatus, OcrResult, VisionResult
+from media_bridge.backends import BackendStatus, OcrBackend, OcrResult, VisionBackend, VisionResult
 from media_bridge.config_snapshot import SnapshotVerifier
 from media_bridge.gate import PreRequestGate
 from media_bridge.receipts import GateReceiptSigner
@@ -116,12 +116,13 @@ class RecordingDownstream:
 def build_test_runtime(
     tmp_path: Path,
     *,
-    ocr: FakeOcr | None = None,
-    vision: FakeVision | None = None,
+    ocr: OcrBackend | None = None,
+    vision: VisionBackend | None = None,
     sanitizer: Any = None,
     workspace_factory: Any = None,
     state_store_factory: Callable[[], GatewayStateStore] = GatewayStateStore,
     raw_credential: str = TEST_RAW_CREDENTIAL,
+    scopes: list[str] | None = None,
 ) -> tuple[VerifiedSnapshotRuntime, RecordingDownstream, AssetStore]:
     now = datetime(2026, 8, 24, tzinfo=UTC)
     signer = SnapshotSigner(key_id="gateway-key", private_key_pem=private_key_pem())
@@ -160,7 +161,7 @@ def build_test_runtime(
                 {
                     "selector": raw_credential.removeprefix("mbc_").partition(".")[0],
                     "digest": digest,
-                    "scopes": ["assets:write", "mcp:invoke", "responses:invoke"],
+                    "scopes": scopes or ["assets:write", "mcp:invoke", "responses:invoke"],
                     "revoked": False,
                 }
             ]

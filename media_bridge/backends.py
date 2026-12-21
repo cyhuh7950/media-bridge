@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-
 import base64
+import hashlib
 import os
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -23,10 +24,62 @@ class BackendStatus(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class ProviderEvidence:
+    http_status: int | None
+    request_digest: str | None
+    response_digest: str | None
+    metrics: dict[str, int]
+    expected_metrics: tuple[str, ...]
+
+    @property
+    def usage_status(self) -> str:
+        if not self.metrics:
+            return "UNKNOWN"
+        if any(metric not in self.metrics for metric in self.expected_metrics):
+            return "PARTIAL"
+        return "MEASURED"
+
+
+def _id_digest(value: object) -> str | None:
+    if not isinstance(value, str) or not value or len(value) > 1024:
+        return None
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _provider_evidence(
+    response: httpx.Response | None, payload: object, metric_names: dict[str, str]
+) -> ProviderEvidence:
+    body = payload if isinstance(payload, dict) else {}
+    usage = body.get("usage")
+    usage = usage if isinstance(usage, dict) else {}
+    metrics: dict[str, int] = {}
+    for source, name in metric_names.items():
+        value = usage.get(source)
+        if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 2**63 - 1:
+            metrics[name] = value
+    request_id = None if response is None else (
+        response.headers.get("x-request-id") or response.headers.get("request-id")
+    )
+    return ProviderEvidence(
+        http_status=response.status_code if response is not None else None,
+        request_digest=_id_digest(request_id),
+        response_digest=_id_digest(body.get("id")),
+        metrics=metrics,
+        expected_metrics=tuple(metric_names.values()),
+    )
+
+
+_OCR_METRICS = {"pages": "pages"}
+_VISION_METRICS = {"prompt_tokens": "input_tokens", "completion_tokens": "output_tokens"}
+vision_output_limit: ContextVar[int | None] = ContextVar("vision_output_limit", default=None)
+
+
+@dataclass(frozen=True, slots=True)
 class OcrResult:
     status: BackendStatus
     text: str | None = None
     error_code: str | None = None
+    evidence: ProviderEvidence | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +87,7 @@ class VisionResult:
     status: BackendStatus
     description: str | None = None
     error_code: str | None = None
+    evidence: ProviderEvidence | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,23 +242,30 @@ class UpstageOcrBackend:
                 },
             )
         except httpx.TimeoutException:
-            return OcrResult(BackendStatus.FAILURE, error_code="timeout")
+            return OcrResult(BackendStatus.FAILURE, error_code="timeout",
+                             evidence=_provider_evidence(None, None, _OCR_METRICS))
         except httpx.RequestError:
-            return OcrResult(BackendStatus.FAILURE, error_code="transport")
-        if response.status_code >= 400:
-            return OcrResult(BackendStatus.FAILURE, error_code=_failure_code(response))
+            return OcrResult(BackendStatus.FAILURE, error_code="transport",
+                             evidence=_provider_evidence(None, None, _OCR_METRICS))
         try:
             payload = response.json()
         except ValueError:
-            return OcrResult(BackendStatus.FAILURE, error_code="invalid_response")
+            payload = None
+        evidence = _provider_evidence(response, payload, _OCR_METRICS)
+        if response.status_code >= 400:
+            return OcrResult(
+                BackendStatus.FAILURE, error_code=_failure_code(response), evidence=evidence
+            )
         text = self._ocr_text(payload)
         if text is None:
             if isinstance(payload, dict) and payload.get("text") == "  ":
-                return OcrResult(BackendStatus.NO_TEXT)
-            return OcrResult(BackendStatus.FAILURE, error_code="invalid_response")
+                return OcrResult(BackendStatus.NO_TEXT, evidence=evidence)
+            return OcrResult(
+                BackendStatus.FAILURE, error_code="invalid_response", evidence=evidence
+            )
         if not text:
-            return OcrResult(BackendStatus.NO_TEXT)
-        return OcrResult(BackendStatus.SUCCESS, text=text)
+            return OcrResult(BackendStatus.NO_TEXT, evidence=evidence)
+        return OcrResult(BackendStatus.SUCCESS, text=text, evidence=evidence)
 
     @staticmethod
     def _ocr_text(payload: object) -> str | None:
@@ -273,7 +334,7 @@ class OpenAICompatibleVisionBackend:
         except (SecretConfigurationError, ValueError):
             return VisionResult(BackendStatus.FAILURE, error_code="configuration")
         encoded = base64.b64encode(data).decode("ascii")
-        payload = {
+        payload: dict[str, Any] = {
             "model": self._model,
             "messages": [
                 {
@@ -294,6 +355,9 @@ class OpenAICompatibleVisionBackend:
                 }
             ],
         }
+        limit = vision_output_limit.get()
+        if limit is not None:
+            payload["max_completion_tokens"] = limit
         try:
             response = await self._client.post(
                 self._endpoint,
@@ -301,18 +365,26 @@ class OpenAICompatibleVisionBackend:
                 json=payload,
             )
         except httpx.TimeoutException:
-            return VisionResult(BackendStatus.FAILURE, error_code="timeout")
+            return VisionResult(BackendStatus.FAILURE, error_code="timeout",
+                                evidence=_provider_evidence(None, None, _VISION_METRICS))
         except httpx.RequestError:
-            return VisionResult(BackendStatus.FAILURE, error_code="transport")
-        if response.status_code >= 400:
-            return VisionResult(BackendStatus.FAILURE, error_code=_failure_code(response))
+            return VisionResult(BackendStatus.FAILURE, error_code="transport",
+                                evidence=_provider_evidence(None, None, _VISION_METRICS))
         try:
-            description = _chat_content(response.json())
+            body = response.json()
         except ValueError:
-            description = None
+            body = None
+        evidence = _provider_evidence(response, body, _VISION_METRICS)
+        if response.status_code >= 400:
+            return VisionResult(
+                BackendStatus.FAILURE, error_code=_failure_code(response), evidence=evidence
+            )
+        description = _chat_content(body)
         if description is None:
-            return VisionResult(BackendStatus.FAILURE, error_code="invalid_response")
-        return VisionResult(BackendStatus.SUCCESS, description=description)
+            return VisionResult(
+                BackendStatus.FAILURE, error_code="invalid_response", evidence=evidence
+            )
+        return VisionResult(BackendStatus.SUCCESS, description=description, evidence=evidence)
 
 
 async def post_model(

@@ -18,6 +18,13 @@ EXPECTED_TABLES = {
     "config_drafts",
     "model_capabilities",
     "operational_events",
+    "bridge_conversion_requests",
+    "bridge_provider_attempts",
+    "bridge_usage_events",
+    "bridge_price_rules",
+    "bridge_tenant_budgets",
+    "bridge_budget_allocations",
+    "bridge_cost_entries",
     "policies",
     "providers",
     "routing_profiles",
@@ -44,7 +51,7 @@ def test_fresh_upgrade_creates_control_plane_schema(clean_postgres: str) -> None
     with engine.connect() as connection:
         revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
     engine.dispose()
-    assert revision == "0014_model_no_expiry"
+    assert revision == "0019_accounted_receipt_recovery"
     assert {
         "catalog_id",
         "protocol",

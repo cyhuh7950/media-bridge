@@ -5,10 +5,15 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Literal, Protocol
+
+from media_bridge_control.audit import OperationalEventWriter
 
 _SAFE_CODE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 _MODEL_ID = re.compile(r"^[a-z0-9][a-z0-9./:_-]{0,127}$")
+_TENANT_ID = re.compile(r"^client-[A-Za-z0-9_-]{1,32}$")
+_DIGEST = re.compile(r"^[0-9a-f]{64}$")
 LatencyBucket = Literal["lt_100ms", "lt_500ms", "lt_1s", "lt_5s", "gte_5s"]
 SizeBucket = Literal["lt_2kb", "lt_64kb", "lt_1mb", "gte_1mb"]
 
@@ -21,8 +26,11 @@ class GatewayEvent:
     policy_version: int | None
     status_code: str
     latency_bucket: LatencyBucket
-    size_bucket: SizeBucket
+    size_bucket: SizeBucket | None
     elapsed_ms: int = 0
+    tenant_id: str | None = None
+    canonical_request_digest: str | None = None
+    trace_digest: str | None = None
 
     def __post_init__(self) -> None:
         if not self.request_id or len(self.request_id) > 64:
@@ -35,6 +43,16 @@ class GatewayEvent:
             raise ValueError("Gateway event policy version is invalid")
         if _SAFE_CODE.fullmatch(self.status_code) is None:
             raise ValueError("Gateway event status code is invalid")
+        if self.tenant_id is not None and _TENANT_ID.fullmatch(self.tenant_id) is None:
+            raise ValueError("Gateway event tenant identifier is invalid")
+        if (self.canonical_request_digest is None) != (self.trace_digest is None):
+            raise ValueError("Incomplete Gateway event correlation")
+        if self.canonical_request_digest is not None and (
+            self.tenant_id is None
+            or not _DIGEST.fullmatch(self.canonical_request_digest)
+            or not _DIGEST.fullmatch(self.trace_digest or "")
+        ):
+            raise ValueError("Gateway event correlation is invalid")
 
 
 class GatewayEventSink(Protocol):
@@ -58,6 +76,30 @@ class FailureLoggingEventSink:
         logging.getLogger(__name__).warning(
             "gateway_failure request_id=%r stage=%s model=%s error=%s elapsed_ms=%d",
             event.request_id, stage, event.model_id, code, event.elapsed_ms,
+        )
+
+
+class PersistentGatewayEventSink:
+    """Persist safe operational metadata through the existing control-plane writer."""
+
+    def __init__(self, writer: OperationalEventWriter) -> None:
+        self._writer = writer
+        self._failure_log = FailureLoggingEventSink()
+
+    def emit(self, event: GatewayEvent) -> None:
+        self._failure_log.emit(event)
+        self._writer.write(
+            request_id=event.request_id,
+            event_type=event.event_type,
+            model_id=event.model_id,
+            policy_version=event.policy_version,
+            status_code=event.status_code,
+            latency_bucket=event.latency_bucket,
+            size_bucket=event.size_bucket,
+            tenant_id=event.tenant_id,
+            canonical_request_digest=event.canonical_request_digest,
+            trace_digest=event.trace_digest,
+            created_at=datetime.now(UTC),
         )
 
 
@@ -89,6 +131,7 @@ def emit_safely(sink: GatewayEventSink, event: GatewayEvent) -> bool:
     try:
         sink.emit(event)
     except Exception:
+        logging.getLogger(__name__).warning("gateway_operational_event_write_failed")
         return False
     return True
 

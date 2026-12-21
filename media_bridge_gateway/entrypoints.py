@@ -13,6 +13,8 @@ from uuid import UUID
 
 import httpx
 import uvicorn
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from sqlalchemy import select
 from starlette.types import ASGIApp
 
@@ -35,13 +37,20 @@ from media_bridge.pdf_pipeline import PdfiumPageRenderer
 from media_bridge.preparation_v2 import v2_settings_from_environment
 from media_bridge.receipts import GateReceiptSigner
 from media_bridge.runtime_snapshot import capability_registry_from_snapshot
+from media_bridge_control.audit import OperationalEventWriter
 from media_bridge_control.db import Database
 from media_bridge_control.models import Provider
 from media_bridge_control.security import SecurityContext
+from media_bridge_gateway.accounted_v2 import AccountedV2Service
 from media_bridge_gateway.app import build_gateway_app
 from media_bridge_gateway.contracts import ResponsesDownstream
 from media_bridge_gateway.downstream import ProviderResponsesDownstream
-from media_bridge_gateway.events import FailureLoggingEventSink
+from media_bridge_gateway.events import PersistentGatewayEventSink
+from media_bridge_gateway.provider_accounting import (
+    ProviderAttemptWriter,
+    RecordedOcrBackend,
+    RecordedVisionBackend,
+)
 from media_bridge_gateway.rate_limit import CredentialRouteRateLimiter
 from media_bridge_gateway.runtime import (
     GatewayTransactionFactory,
@@ -320,12 +329,15 @@ def build_gateway_process_from_environment() -> GatewayProcess:
             return PreRequestGate(
                 registry=capability_registry_from_snapshot(snapshot),
                 acquirer=MediaAcquirer(asset_store=asset_store),
-                ocr_backend=ocr,
-                vision_backend=vision,
+                ocr_backend=RecordedOcrBackend(ocr, attempt_writer, str(ocr_provider.id)),
+                vision_backend=(RecordedVisionBackend(
+                    vision, attempt_writer, str(vision_provider.id), vision_provider.model_id
+                ) if vision_provider and vision_provider.model_id else vision),
                 receipt_signer=receipt_signer,
                 pdf_renderer=PdfiumPageRenderer(),
             )
 
+        attempt_writer = ProviderAttemptWriter(db)
         factory = GatewayTransactionFactory(
             gate_factory=gate_factory,
             downstream_factory=downstream_factory,
@@ -343,9 +355,30 @@ def build_gateway_process_from_environment() -> GatewayProcess:
             v2_settings = v2_settings_from_environment(os.environ)
         except ValueError as error:
             raise GatewayConfigurationError(str(error)) from error
+        accounting = None
+        accounting_key_id = os.environ.get("MEDIA_BRIDGE_ACCOUNTING_BRIDGE_KEY_ID", "").strip()
+        if accounting_key_id:
+            if vision_provider is None or not vision_provider.model_id:
+                raise GatewayConfigurationError("accounting requires a configured Vision Provider")
+            private_key = serialization.load_pem_private_key(load_secret(
+                "MEDIA_BRIDGE_ACCOUNTING_BRIDGE_PRIVATE_KEY"
+            ).encode(), password=None)
+            public_key = serialization.load_pem_public_key(load_secret(
+                "MEDIA_BRIDGE_ACCOUNTING_EOUL_PUBLIC_KEY"
+            ).encode())
+            if (not isinstance(private_key, Ed25519PrivateKey)
+                    or not isinstance(public_key, Ed25519PublicKey)):
+                raise GatewayConfigurationError("accounting requires Ed25519 keys")
+            accounting = AccountedV2Service(
+                db, bridge_key_id=accounting_key_id, bridge_key=private_key,
+                ticket_keys={_required("MEDIA_BRIDGE_ACCOUNTING_EOUL_KEY_ID"): public_key},
+                ocr_provider=str(ocr_provider.id), vision_provider=str(vision_provider.id),
+                vision_model=vision_provider.model_id,
+            )
         app = build_gateway_app(
             runtime=runtime,
-            event_sink=FailureLoggingEventSink(),
+            event_sink=PersistentGatewayEventSink(OperationalEventWriter(db)),
+            accounting=accounting,
             v2_settings=v2_settings,
             v2_allowed_hosts=tuple(
                 host.strip()

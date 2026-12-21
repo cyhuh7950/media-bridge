@@ -15,7 +15,7 @@ from media_bridge.config_snapshot import SignedSnapshot, SnapshotVerificationErr
 from media_bridge.contracts import StrictModel
 from media_bridge_gateway.contracts import DataPlaneSubject
 
-_ALLOWED_SCOPES = frozenset({"assets:write", "mcp:invoke", "responses:invoke"})
+_ALLOWED_SCOPES = frozenset({"assets:write", "mcp:invoke", "responses:invoke", "accounting:invoke"})
 _SELECTOR = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 

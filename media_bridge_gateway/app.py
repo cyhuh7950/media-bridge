@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
+import hashlib
 import json
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
+from typing import Any
 from uuid import uuid4
 
 from mcp.server.transport_security import TransportSecuritySettings
@@ -17,6 +21,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import BaseRoute, Mount, Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from media_bridge.accounting_v1 import AccountingBinding, SignedAccountingEnvelope
 from media_bridge.assets import AssetAccessError, AssetStore
 from media_bridge.config_snapshot import SnapshotVerificationError
 from media_bridge.contracts import (
@@ -28,11 +33,12 @@ from media_bridge.contracts import (
     PrepareForModelResult,
 )
 from media_bridge.contracts_v2 import (
+    InteropV2Request,
     InteropV2Result,
     provider_call_allowed,
 )
 from media_bridge.mcp_server import build_mcp_server
-from media_bridge.mcp_v2_server import build_mcp_v2_server
+from media_bridge.mcp_v2_server import AccountingTools, build_mcp_v2_server
 from media_bridge.openai_chat import (
     ChatNormalizationError,
     chat_request_to_responses,
@@ -41,6 +47,7 @@ from media_bridge.openai_chat import (
 )
 from media_bridge.preparation_v2 import V2Preparer, V2Settings
 from media_bridge.service import MediaBridgeService
+from media_bridge_gateway.accounted_v2 import AccountedV2Service
 from media_bridge_gateway.auth import CredentialAuthenticationError
 from media_bridge_gateway.contracts import DataPlaneSubject, DownstreamError
 from media_bridge_gateway.events import (
@@ -50,6 +57,10 @@ from media_bridge_gateway.events import (
     emit_safely,
     latency_bucket,
     size_bucket,
+)
+from media_bridge_gateway.provider_accounting import (
+    ProviderRequestContext,
+    current_provider_request,
 )
 from media_bridge_gateway.rate_limit import CredentialRouteRateLimiter
 from media_bridge_gateway.runtime import (
@@ -236,12 +247,19 @@ class DataPlaneAuthMiddleware:
                 policy_version=generation.version,
                 started_at=started_at,
                 request_size=request_size,
+                tenant_id=subject.tenant_id,
             )
             return
         generation_token = current_generation.set(generation)
         subject_token = current_subject.set(subject)
         event_status_token = current_event_status.set(None)
         event_model_token = current_event_model.set(None)
+        request_digest = hashlib.sha256(request_id.encode()).hexdigest()
+        accounting_token = current_provider_request.set(ProviderRequestContext(
+            tenant_id=subject.tenant_id, request_id=request_id,
+            canonical_request_digest=request_digest, trace_digest=request_digest,
+            policy_version=generation.version,
+        ))
         response_status = 500
 
         async def capture_status(message: Message) -> None:
@@ -269,11 +287,13 @@ class DataPlaneAuthMiddleware:
                 policy_version=generation.version,
                 started_at=started_at,
                 request_size=request_size,
+                tenant_id=subject.tenant_id,
             )
             current_event_model.reset(event_model_token)
             current_event_status.reset(event_status_token)
             current_subject.reset(subject_token)
             current_generation.reset(generation_token)
+            current_provider_request.reset(accounting_token)
 
     def _emit(
         self,
@@ -285,6 +305,7 @@ class DataPlaneAuthMiddleware:
         policy_version: int | None,
         started_at: float,
         request_size: int,
+        tenant_id: str | None = None,
     ) -> None:
         event_type = {
             "/assets": "gateway.assets",
@@ -308,6 +329,7 @@ class DataPlaneAuthMiddleware:
                 latency_bucket=latency_bucket(elapsed),
                 size_bucket=size_bucket(request_size),
                 elapsed_ms=int(elapsed * 1000),
+                tenant_id=tenant_id,
             ),
         )
 
@@ -395,6 +417,7 @@ def build_gateway_app(
     snapshot_reloader: SnapshotFileReloader | None = None,
     v2_allowed_hosts: tuple[str, ...] = (),
     v2_settings: V2Settings | None = None,
+    accounting: AccountedV2Service | None = None,
 ) -> ASGIApp:
     if min(max_upload_bytes, max_prepare_body_bytes, max_responses_body_bytes) < 1:
         raise ValueError("Gateway body limits must be positive")
@@ -672,7 +695,89 @@ def build_gateway_app(
         service_provider=lambda: service,
         settings=v2_settings or V2Settings(None, None),
     )
-    v2_server = build_mcp_v2_server(preparer.prepare, tenant_provider=_tenant_provider)
+    active_event_sink = event_sink or NullGatewayEventSink()
+
+    async def prepare_v2(request: InteropV2Request, tenant_id: str) -> InteropV2Result:
+        subject = current_subject.get()
+        if (accounting is not None and subject and "accounting:invoke" in subject.scopes
+                and request.mode == "eoul"):
+            raise ValueError("accounted Eoul conversion requires a signed ticket")
+        started = monotonic()
+        context = current_provider_request.get()
+        token = None
+        if context is not None:
+            token = current_provider_request.set(replace(
+                context,
+                canonical_request_digest=hashlib.sha256(request.request_id.encode()).hexdigest(),
+                trace_digest=hashlib.sha256(request.trace_id.encode()).hexdigest(),
+                binding_digest=hashlib.sha256(request.model_dump_json().encode()).hexdigest(),
+                mode=request.mode,
+            ))
+        try:
+            result = await preparer.prepare(request, tenant_id)
+        finally:
+            if token is not None:
+                current_provider_request.reset(token)
+        generation = current_generation.get()
+        elapsed = max(0.0, monotonic() - started)
+        emit_safely(
+            active_event_sink,
+            GatewayEvent(
+                request_id=uuid4().hex,
+                event_type="gateway.prepare_v2",
+                model_id=None,
+                policy_version=generation.version if generation else None,
+                status_code=(
+                    result.error.code.value.lower() if result.error else result.status.lower()
+                ),
+                latency_bucket=latency_bucket(elapsed),
+                size_bucket=None,
+                elapsed_ms=int(elapsed * 1000),
+                tenant_id=tenant_id,
+                canonical_request_digest=hashlib.sha256(request.request_id.encode()).hexdigest(),
+                trace_digest=hashlib.sha256(request.trace_id.encode()).hexdigest(),
+            ),
+        )
+        return result
+
+    def accounting_context() -> tuple[str, int]:
+        subject, generation = current_subject.get(), current_generation.get()
+        if subject is None or generation is None or "accounting:invoke" not in subject.scopes:
+            raise ValueError("accounting scope unavailable")
+        return subject.tenant_id, generation.version
+
+    async def quote_accounting(binding: AccountingBinding) -> dict[str, Any]:
+        try:
+            tenant, revision = accounting_context()
+            assert accounting is not None
+            quote = await asyncio.to_thread(accounting.quote, binding, tenant, revision)
+            return {"state": "QUOTED", "quote": quote.model_dump(mode="json")}
+        except Exception:
+            return {"state": "ACCOUNTING_REJECTED"}
+
+    async def prepare_accounted(request: InteropV2Request, quote: SignedAccountingEnvelope,
+                                ticket: SignedAccountingEnvelope) -> dict[str, Any]:
+        try:
+            tenant, revision = accounting_context()
+            assert accounting is not None
+            return await accounting.prepare(request, quote, ticket, tenant_id=tenant,
+                                            policy_revision=revision, convert=preparer.prepare)
+        except Exception:
+            return {"state": "ACCOUNTING_REJECTED", "result": None, "receipt": None}
+
+    async def get_accounting_receipt(idempotency_digest: str) -> dict[str, Any]:
+        try:
+            tenant, _revision = accounting_context()
+            assert accounting is not None
+            return await asyncio.to_thread(accounting.receipt, idempotency_digest, tenant)
+        except Exception:
+            return {"state": "ACCOUNTING_REJECTED", "receipt": None}
+
+    tools = (
+        AccountingTools(quote_accounting, prepare_accounted, get_accounting_receipt)
+        if accounting else None
+    )
+    v2_server = build_mcp_v2_server(prepare_v2, tenant_provider=_tenant_provider, accounting=tools)
     v2_app = v2_server.streamable_http_app(
         streamable_http_path="/mcp/v2",
         json_response=True,
@@ -711,7 +816,7 @@ def build_gateway_app(
         app,
         runtime=runtime,
         rate_limiter=rate_limiter,
-        event_sink=event_sink or NullGatewayEventSink(),
+        event_sink=active_event_sink,
         request_id_factory=request_id_factory or (lambda: uuid4().hex),
         monotonic=monotonic,
         snapshot_reloader=snapshot_reloader,

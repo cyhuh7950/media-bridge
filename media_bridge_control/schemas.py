@@ -408,7 +408,7 @@ class PolicyUpdate(NonEmptyUpdate):
 class CredentialCreate(AdminStrictModel):
     name: Annotated[str, StringConstraints(min_length=1, max_length=128)]
     scopes: Annotated[
-        set[Literal["assets:write", "mcp:invoke", "responses:invoke"]],
+        set[Literal["assets:write", "mcp:invoke", "responses:invoke", "accounting:invoke"]],
         Field(min_length=1, max_length=3),
     ]
     expires_at: datetime | None = None

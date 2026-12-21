@@ -172,6 +172,88 @@ async def test_s18_signed_generation_options_reach_actual_provider_request(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("catalog,protocol,model", [
+    ("upstage-solar", "openai-chat-completions", "solar-pro4"),
+    ("openai", "openai-chat-completions", "gpt-5.1"),
+    ("openai", "openai-responses", "gpt-5.1"),
+])
+async def test_store_false_text_request_is_stateless_at_provider(
+    catalog: str, protocol: str, model: str,
+) -> None:
+    import httpx
+
+    from media_bridge.llm_backends import build_llm_backend
+
+    seen: list[dict[str, Any]] = []
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        body = {"output_text": "ok"} if protocol == "openai-responses" else {
+            "choices": [{"message": {"content": "ok"}}],
+        }
+        return httpx.Response(200, json=body)
+
+    snapshot = _snapshot()
+    snapshot["providers"][0].update(
+        catalog_id=catalog, protocol=protocol, model_id=model,
+        endpoint="https://api.upstage.ai/v1" if catalog == "upstage-solar" else "https://api.openai.com/v1",
+        reasoning_effort="provider_default",
+    )
+    signer = GateReceiptSigner(secret=b"r" * 32)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        downstream = ProviderResponsesDownstream(
+            snapshot=snapshot, receipt_signer=signer,
+            backend_factory=lambda provider: build_llm_backend(
+                provider, credential_loader=lambda: "fixture", client=client,
+            ),
+        )
+        response = await downstream.invoke(_s18_sealed(signer, {
+            "model": "solar-alias", "input": "synthetic", "store": False,
+        }))
+    assert response.status_code == 200
+    assert len(seen) == 1
+    if catalog == "openai":
+        assert seen[0]["store"] is False
+    else:
+        assert "store" not in seen[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "endpoint,model",
+    [
+        ("https://provider.example/v1", "solar-pro4"),
+        ("https://api.upstage.ai/v1", "solar-pro4-contributor"),
+    ],
+)
+async def test_store_false_rejects_unverified_solar_contract_before_http(
+    endpoint: str, model: str,
+) -> None:
+    import httpx
+
+    from media_bridge.llm_backends import build_llm_backend
+    from media_bridge.openai_chat import TextGenerationOptions
+
+    def unexpected_request(request: httpx.Request) -> httpx.Response:
+        pytest.fail("Unsupported storage contract must not invoke Provider.")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(unexpected_request)) as client:
+        backend = build_llm_backend(
+            {
+                "catalog_id": "upstage-solar",
+                "protocol": "openai-chat-completions",
+                "model_id": model,
+                "endpoint": endpoint,
+            },
+            credential_loader=lambda: "fixture",
+            client=client,
+        )
+        result = await backend.analyze_with_options(
+            context="synthetic", user_request="", options=TextGenerationOptions(store=False),
+        )
+    assert result.error_code == "unsupported_options"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "extra",
     [
@@ -185,7 +267,13 @@ async def test_s18_signed_generation_options_reach_actual_provider_request(
         {"text": {"format": {**_S18_FORMAT, "strict": 1}}},
         {"text": {"format": {**_S18_FORMAT, "schema": []}}},
         {"temperature": 0.5},
+        {"tools": []},
         {"tools": [{"type": "function"}]},
+        {"store": True},
+        {"store": "false"},
+        {"store": None},
+        {"store": 0},
+        {"reasoning": {"effort": "low", "summary": "auto"}},
         {"text": {"format": {"type": []}}},
         {"text": {"format": {"type": {}}}},
     ],
@@ -357,7 +445,9 @@ def _snapshot(*, duplicate: bool = False) -> dict[str, Any]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("error_code", "status"), [("timeout", 504), ("rate_limit", 429), ("transport", 502)])
+@pytest.mark.parametrize(
+    ("error_code", "status"), [("timeout", 504), ("rate_limit", 429), ("transport", 502)]
+)
 async def test_provider_http_errors_are_classified(error_code: str, status: int) -> None:
     class FailingBackend:
         async def analyze(self, *, context: str, user_request: str) -> AnalysisResult:
@@ -377,6 +467,7 @@ async def test_provider_http_errors_are_classified(error_code: str, status: int)
 @pytest.mark.parametrize("model_timeout", [55, 80])
 async def test_model_timeout_override_keeps_other_http_phases(model_timeout: int) -> None:
     import httpx
+
     from media_bridge.backends import post_model
 
     def send(request: httpx.Request) -> httpx.Response:
@@ -389,7 +480,8 @@ async def test_model_timeout_override_keeps_other_http_phases(model_timeout: int
         transport=httpx.MockTransport(send), timeout=httpx.Timeout(4, connect=3, write=5, pool=6)
     ) as client:
         response = await post_model(
-            client, "https://api.example.test", headers={}, payload={}, read_timeout_seconds=model_timeout
+            client, "https://api.example.test",
+            headers={}, payload={}, read_timeout_seconds=model_timeout,
         )
         assert response.status_code == 200
         assert client.timeout.read == 4
@@ -406,7 +498,9 @@ async def test_solar_candidate_time_budget(
     expected_status: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import asyncio
+
     import httpx
+
     from media_bridge.llm_backends import build_llm_backend
     from media_bridge_gateway.entrypoints import _integer
 

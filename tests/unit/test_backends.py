@@ -372,7 +372,9 @@ async def test_upstage_ocr_success_uses_header_not_url(monkeypatch: pytest.Monke
         assert b'name="ocr"' in body and b"\r\n\r\nforce" in body
         assert b'name="model"' in body and b"\r\n\r\ndocument-parse" in body
         assert b'name="output_formats"' in body and b'\r\n\r\n["markdown"]' in body
-        return httpx.Response(200, json={"text": "Fatal: connection timeout"})
+        return httpx.Response(
+            200, json={"text": "Fatal: connection timeout", "usage": {"pages": 1}}
+        )
 
     async with _client(httpx.MockTransport(handler)) as client:
         backend = UpstageOcrBackend(
@@ -388,6 +390,7 @@ async def test_upstage_ocr_success_uses_header_not_url(monkeypatch: pytest.Monke
 
     assert result.status is BackendStatus.SUCCESS
     assert result.text == "Fatal: connection timeout"
+    assert result.evidence is not None and result.evidence.metrics == {"pages": 1}
     assert "provider-secret" not in repr(result)
 
 
@@ -438,7 +441,8 @@ async def test_vision_backend_extracts_description(monkeypatch: pytest.MonkeyPat
         assert payload["messages"][0]["content"][1]["type"] == "image_url"
         return httpx.Response(
             200,
-            json={"choices": [{"message": {"content": "A terminal error screenshot"}}]},
+            json={"choices": [{"message": {"content": "A terminal error screenshot"}}],
+                  "usage": {"prompt_tokens": 42, "completion_tokens": 9}},
         )
 
     async with _client(httpx.MockTransport(handler)) as client:
@@ -456,6 +460,8 @@ async def test_vision_backend_extracts_description(monkeypatch: pytest.MonkeyPat
 
     assert result.status is BackendStatus.SUCCESS
     assert result.description == "A terminal error screenshot"
+    assert result.evidence is not None
+    assert result.evidence.metrics == {"input_tokens": 42, "output_tokens": 9}
 
 
 @pytest.mark.asyncio

@@ -17,7 +17,9 @@ def test_gateway_timeout_candidate_is_scoped_to_data_service() -> None:
         "MEDIA_BRIDGE_MODEL_READ_TIMEOUT_SECONDS": "${MEDIA_BRIDGE_MODEL_READ_TIMEOUT_SECONDS:-80}"
     }
     proxy = (DEPLOY / "nginx" / "media-bridge-gateway-timeout.conf").read_text(encoding="utf-8")
-    directives = [line.strip() for line in proxy.splitlines() if line.strip() and not line.startswith("#")]
+    directives = [
+        line.strip() for line in proxy.splitlines() if line.strip() and not line.startswith("#")
+    ]
     assert directives == ["proxy_read_timeout 115s;"]
     assert 80 < 115 < 120
 

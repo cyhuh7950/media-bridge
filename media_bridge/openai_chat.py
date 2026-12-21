@@ -53,6 +53,7 @@ class TextGenerationOptions:
     instructions: str | None = field(default=None, repr=False)
     output_format: dict[str, Any] | None = field(default=None, repr=False)
     max_output_tokens: int | None = None
+    store: bool | None = None
 
     def __post_init__(self) -> None:
         if self.instructions is not None and not isinstance(self.instructions, str):
@@ -63,6 +64,8 @@ class TextGenerationOptions:
             raise _error("Output token limit must be a positive integer.")
         if self.output_format is not None:
             object.__setattr__(self, "output_format", _json_format(self.output_format))
+        if self.store is not None and self.store is not False:
+            raise _error("Only store=false is supported.")
 
     @property
     def specified(self) -> bool:
@@ -72,6 +75,7 @@ class TextGenerationOptions:
                 self.instructions,
                 self.output_format,
                 self.max_output_tokens,
+                self.store,
             )
         )
 
@@ -85,6 +89,7 @@ def responses_generation_options(payload: dict[str, Any]) -> TextGenerationOptio
         "instructions",
         "text",
         "max_output_tokens",
+        "store",
     }:
         raise _error("Text Provider request contains unsupported fields.")
     instructions = payload.get("instructions")
@@ -99,7 +104,9 @@ def responses_generation_options(payload: dict[str, Any]) -> TextGenerationOptio
         if not isinstance(text, dict) or set(text) != {"format"}:
             raise _error("Text response format is malformed.")
         output_format = _json_format(text["format"])
-    return TextGenerationOptions(instructions, output_format, cap)
+    if "store" in payload and payload["store"] is not False:
+        raise _error("Only store=false is supported.")
+    return TextGenerationOptions(instructions, output_format, cap, payload.get("store"))
 
 
 def _text_part(value: object) -> dict[str, str]:
