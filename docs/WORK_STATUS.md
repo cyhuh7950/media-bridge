@@ -613,3 +613,32 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 검증: Data 컨테이너 환경값 80초 및 healthy, 공개 Gateway 모델 목록 비인증 401 및 Control 공개 페이지 200. Control 컨테이너 ID·이미지·시작 시각, 타 Proxy Host 설정 파일 해시와 DB 행 해시 모두 동일하다. 실제 모델 호출 0건.
 - 복귀: 서버 `/home/ubuntu/deploy/media-bridge/rollback-timeout-80-ca3501d`에 원래 Compose, Proxy Host 25 생성 설정, 원래 Advanced 값과 수정 시각 및 비교 근거를 보존했다. 복귀 시 해당 호스트만 원래 Advanced/생성 설정 복원 → Nginx 구문 검사·reload → 기존 Compose 복원 및 동일 521da2f Data 이미지 재기동 → 55초/90초·health·HTTPS 확인 순서로 진행한다.
 - 판정: 운영 설정·기동 확인 완료. Daon2-RAG Worker 120초 및 ysna는 변경하지 않았다. 원본 16쪽의 실제 재시험과 80초 내 Solar 완료 여부는 해당 Daon2-RAG 담당의 검증 범위다.
+
+### 후속 인계 및 저장소 정리
+
+- 신산님 지시로 Daon2-RAG 담당 세션에 운영 80초/115초 반영 완료와 기존 원본 PDF 16쪽 단일 재시험 1회 수행 요청을 전달했다. 전달 도구 성공 확인. 시험 결과·실제 모델 소요 시간은 현재 미확인이다.
+- 로컬 및 원격 main은 `0717e0d`로 일치하며 이번 타임아웃 작업 브랜치와 추가 작업 폴더 정리를 완료했다. 원격 `codex/u12-accounting`은 정리 직전 `52162fb`에서 별도 회계 기능 커밋 `7e5fd74`로 갱신됐다. SHA 조건부 삭제가 거부됐고 고유 변경을 확인하여 보존했다.
+- 임시 산출물 재점검 결과 기존 `.pytest_cache`는 Windows 접근 거부로 남았다. 로컬 도구 설정과 개발 의존성은 보존했다. 이 후속 기록은 로컬에 저장했으며 진행 중인 별도 회계 브랜치의 통합·종료 전 추가 작업 브랜치 생성 및 기록의 Git 통합은 보류한다.
+
+### U12 회계 브랜치 정리 조건 확인 (2026-12-19)
+
+- 신산님 지시로 `codex/u12-accounting` 최신 원격 `3b00750`을 조회했다. Eoul-Gateway U12 A안의 Media Bridge 구현으로 tenant/request/attempt별 변환 사용량·비용, 별도 예산과 서명 영수증, 장애/부분 정산 복구, 운영 감사 및 0015~0019 migration을 포함한다.
+- 담당 프로젝트 `D:/Project/eoul-gateway/docs/WORK_STATUS.md`의 2026-12-19 U12 장애 정산 복구·운영 후보 빌드 기록은 Bridge 종합 33 PASS 및 후보 이미지 빌드를 증명하지만 A12 실제 연동·정산, 보안 scan·운영 migration/전환 및 사용자 인수는 미완료다. Eoul-Gateway 담당 작업 진행 중, PR 미생성 상태이고 최신 원격에는 고유 커밋이 있다. 이 작업에서는 병합·삭제하지 않았다.
+- main 로컬/원격 `0717e0d` 일치, 추가 작업 폴더 0. 정확한 `.pytest_cache`에 대해 일반 및 허용된 외부 실행에서 삭제와 소유권 복구를 시도했으나 Windows access denied 및 비관리자 토큰으로 실패했다. 해당 경로만 잔존하며 관리자 권한으로 삭제 필요하다.
+- 다음은 U12 담당이 정확한 후보의 완료·필수 검증·인수 근거를 남기면 현재 main과 충돌 여부를 확인하고 승인 범위대로 PR 병합, 후속 작업현황의 Git 반영, 브랜치 정리 및 로컬/원격 동기화를 진행하는 것이다.
+
+### 2026-12-21 — OmniRoute 경유 생성 옵션 HTTP 400 조사
+
+- 담당 어울(Codex). Eoul-Gateway 담당의 인계로 OmniRoute Messages 경유 Media Bridge 400을 읽기 전용 조사했다. 운영 Gateway 이미지 `3b00750` healthy, 모델 제한 80초. Git main `0717e0d`, 별도 U12 브랜치 `3b00750` 미병합 상태다.
+- 운영 설치 코드와 양 Git 기준의 `responses_generation_options`는 `store`, `tools`, `reasoning` 필드를 거부한다. 로컬 합성 fixture에서 기본 허용 필드는 ACCEPTED, `store:false`, `tools:[]`, `reasoning:{effort:"low"}`를 각각 추가하면 REJECTED임을 재현했다. 실제 실패 요청의 업스트림 필드명·유형은 미확인이다.
+- OmniRoute 로컬 참고 소스 `20f39008`의 Responses 변환기는 저장 정책에 따라 기본 `store:false`를 삽입하고 도구·추론 옵션도 조건에 따라 전달한다. 해당 소스와 실제 OmniRoute 배포 revision의 일치 여부는 미확인이다.
+- 보완 설계: 명시적 저장 금지 요청은 성공/스트림 완료 시 Gateway follow-up 상태 저장을 생략하고 공급자 측 저장 옵션도 지원되는 계약에서 유지해야 한다. 지원되지 않는 도구·추론 의미를 조용히 제거하지 않는다. 실제 필드명·유형과 공급자 계약 확인 후 RED→GREEN 및 회귀 필요.
+- U12 미완료 브랜치의 통합·종료 전 별도 브랜치 예외는 신산님이 승인하지 않았다. 독립 수정 브랜치·소스 변경·운영 변경·실모델 호출·재시험은 0건. 원인 후보 확인, 구현 및 실제 연결 검증은 INCOMPLETE.
+
+### 2026-12-21 — U12 브랜치 OmniRoute 저장 옵션 호환 수정
+
+- 담당 어울(Codex). 신산님 지시 및 Eoul-Gateway 담당과의 협의에 따라 기존 `codex/u12-accounting` (`3b00750`) 단독 작성권으로 수정했다. 실제 실패 요청은 payload 캡처가 꺼져 있어 정확한 필드 목록이 미확인이다.
+- 변경: `media_bridge/openai_chat.py`, `media_bridge/llm_backends.py`, `media_bridge_gateway/transaction.py`. Responses의 명시적 boolean `store:false`를 허용하고 일반/스트리밍 응답 모두 후속 상태 저장을 생략한다. OpenAI에는 false를 전달하고 Upstage 공식 Solar Pro3/Pro4 표준 채팅 endpoint의 stateless 계약에서는 지원하지 않는 필드를 제출하지 않는다. 미확인 endpoint, contributor 모델, true/잘못된 유형, 도구·중첩 추론 등 미지원 옵션은 거부한다. 공급자 참고: https://console.upstage.ai/docs/capabilities/generate/chat 및 https://console.upstage.ai/api/chat.
+- RED: provider 합성 테스트 3건 및 Gateway 상태 테스트 2건 실패 확인. GREEN: 대상 76개 통과. WSL Linux 격리 PostgreSQL에서 전체 716 PASS / 6 SKIP / 0 FAIL, Ruff 전체 통과, mypy 89개 소스 통과. npm 83 PASS / 4 SKIP / 0 FAIL. Windows 실행의 기존 Linux 전용 O_DIRECTORY 실패 3건은 WSL에서 통과했고, 공개 설치 문서의 내부 도메인 노출 검사 및 기존 lint 5건은 보정했다. Linux skip은 별도 설치형 E2E/원격 HTTPS 브라우저 4건과 PowerShell 미설치 2건이다.
+- 기준 운영: Data/Control 모두 `3b00750` healthy, Data 80초, Proxy Host 25의 유효 115초와 nginx -t 성공. U12 schema는 기존 운영 배포 상태를 유지한다. 신산님 병합·운영 반영 지시에 따라 Data 소스 변경만 배포할 예정이며 Control, DB, NPM 및 ysna는 변경 대상에서 제외한다.
+- 실제 OmniRoute 재시험 및 U12 A12 실제 공급자 정산은 미검증이다. 본 변경에 따른 실모델 호출 0건. 운영 배포 후 Eoul 담당에게 정확한 후보와 실제 연결 재검증 필요 사항을 인계한다.

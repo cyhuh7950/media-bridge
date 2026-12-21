@@ -410,6 +410,32 @@ class StreamingDownstream(FakeDownstream):
         )
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+async def test_explicit_store_false_never_commits_followup_state(
+    tmp_path: Path, stream: bool,
+) -> None:
+    store = GatewayStateStore()
+    transaction, downstream = _transaction(
+        tmp_path, state_store=store,
+        downstream=StreamingDownstream("success") if stream else FakeDownstream(),
+    )
+    result = await transaction.invoke(
+        {"model": "text-model", "input": "synthetic", "stream": stream, "store": False},
+        subject=_subject(),
+    )
+    assert result.response is not None
+    if stream:
+        assert result.response.stream is not None
+        assert [chunk async for chunk in result.response.stream]
+    assert downstream.requests[0].payload["store"] is False
+    with pytest.raises(GatewayStateError):
+        store.resolve(
+            result.response.response_id, tenant_id=_subject().tenant_id,
+            credential_selector=_subject().credential_selector,
+        )
+
+
 def _assert_stream_state_absent(store: GatewayStateStore) -> None:
     with pytest.raises(GatewayStateError):
         store.resolve(

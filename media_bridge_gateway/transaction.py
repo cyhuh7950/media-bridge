@@ -264,6 +264,7 @@ class GatewayTransaction:
                     subject=subject,
                     normalized=normalized,
                     prepared=prepared,
+                    persist_state=raw_payload.get("store") is not False,
                 ),
                 gate_result=outcome.public,
                 error=None,
@@ -271,12 +272,13 @@ class GatewayTransaction:
             )
 
         try:
-            self._record_state(
-                response=response,
-                subject=subject,
-                normalized=normalized,
-                prepared=prepared,
-            )
+            if raw_payload.get("store") is not False:
+                self._record_state(
+                    response=response,
+                    subject=subject,
+                    normalized=normalized,
+                    prepared=prepared,
+                )
         except ValueError:
             return GatewayResult(
                 status="completed",
@@ -304,6 +306,7 @@ class GatewayTransaction:
         subject: DataPlaneSubject,
         normalized: NormalizedResponsesRequest,
         prepared: DownstreamPayload,
+        persist_state: bool,
     ) -> GatewayResponse:
         source = response.stream
         if source is None:
@@ -321,7 +324,7 @@ class GatewayTransaction:
                     if callable(close):
                         with suppress(Exception):
                             await close()
-            if completed:
+            if completed and persist_state:
                 try:
                     self._record_state(
                         response=response,
