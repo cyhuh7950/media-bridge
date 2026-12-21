@@ -94,7 +94,9 @@ def translate_chat_response(
         text = message.get("content")
         calls = message.get("tool_calls") or []
         reason = finish_reason(choice.get("finish_reason", "stop"))
-        if not isinstance(calls, list) or (calls and reason not in {"tool_calls", "length"}):
+        # Solar can report stop alongside valid function calls. The structured
+        # calls determine the client action, while length remains incomplete.
+        if not isinstance(calls, list):
             raise _invalid()
         output = []
         if isinstance(text, str):
@@ -270,8 +272,6 @@ async def chat_provider_stream(
             yield event("response.output_item.done", output_index=output_index, item=item)
         assert reason is not None
         if not output:
-            raise _invalid()
-        if calls and reason not in {"tool_calls", "length"}:
             raise _invalid()
         yield event(
             "response.incomplete" if reason == "length" else "response.completed",
