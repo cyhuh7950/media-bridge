@@ -172,10 +172,23 @@ def _validate_endpoint(endpoint: str) -> None:
         raise ValueError("backend endpoint must be a credential-free HTTPS URL")
 
 
-def _failure_code(response: httpx.Response) -> str:
+def _failure_code(response: httpx.Response, payload: object = None) -> str:
     if response.status_code in {401, 403}:
         return "authentication"
     if response.status_code == 429:
+        error = payload.get("error") if isinstance(payload, dict) else None
+        code = error.get("code") if isinstance(error, dict) else None
+        # Only retain recognized machine-readable billing codes; never retain arbitrary
+        # provider error text or unknown values in an operational ledger.
+        if isinstance(code, str) and code in {
+            "credit_balance_exhausted",
+            "insufficient_quota",
+            "organization_spend_limit_exceeded",
+            "project_spend_limit_exceeded",
+            "api_key_spend_limit_exceeded",
+            "organization_usage_limit_exceeded",
+        }:
+            return code
         return "rate_limit"
     return "upstream_http"
 
@@ -377,7 +390,7 @@ class OpenAICompatibleVisionBackend:
         evidence = _provider_evidence(response, body, _VISION_METRICS)
         if response.status_code >= 400:
             return VisionResult(
-                BackendStatus.FAILURE, error_code=_failure_code(response), evidence=evidence
+                BackendStatus.FAILURE, error_code=_failure_code(response, body), evidence=evidence
             )
         description = _chat_content(body)
         if description is None:
