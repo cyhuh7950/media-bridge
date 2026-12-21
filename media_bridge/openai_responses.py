@@ -249,9 +249,17 @@ def normalize_responses_request(
     if "input" not in request_payload:
         _raise("current_user_required", "Current user input is required.")
     selected_input, _history = _select_current_input(request_payload["input"])
-    current_parts, current_user_text = _current_content(selected_input)
-
     try:
+        current_parts, current_user_text = _current_content(selected_input)
+        # A tool round trip uses a full client-supplied, text-only conversation.
+        # Its most recent output must also respect the text-part boundary.
+        if state is None:
+            for item in _history:
+                if isinstance(item, dict) and item.get("type") == "function_call_output":
+                    output = item.get("output")
+                    if not isinstance(output, str):
+                        _raise("invalid_request", "Function output must be text.")
+                    TextPart(text=output)
         model_id = request_payload.get("model")
         if not isinstance(model_id, str):
             _raise("invalid_request", "Target model identifier is invalid.")

@@ -651,3 +651,11 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 복귀: 서버 `/home/ubuntu/deploy/media-bridge`에서 기존 `compose.sinsan.yaml`와 `u12-candidate-3b00750/compose.u12-accounting.yaml`을 사용해 `docker compose -f compose.sinsan.yaml -f u12-candidate-3b00750/compose.u12-accounting.yaml up -d --no-deps media-bridge-data` 실행 후 health, HTTPS, 80초/115초 확인. 기존 Compose 두 파일의 SHA256이 배포 전후 동일하며 기존 Data 이미지 `3b00750`을 보존했다.
 - Eoul-Gateway 담당 세션에 운영 반영, 검증 근거 및 실제 OmniRoute 연결 재시험 요청을 인계했다. 실모델 호출 0건. 실제 연결 400 해소 및 A12 실제 정산은 아직 미검증이다.
 - 후속 인계 결과: Eoul-Gateway 담당이 동일 OmniRoute `claude/mbs/uss/solar-pro4` Messages API에 합성 텍스트 1회 실제 호출해 HTTP 200, 예상 확인문구 일치, 모델 `uss/solar-pro4`, stop `end_turn`, 요청 ID `8ba72764-f067-4c75-9ef9-3efcd67b5c56`를 보고했다. 기존 HTTP 400의 정상 추론 해소를 확인했다. input_tokens 132 / output_tokens 0 산정 정확성과 A12 실제 공급자 정산은 별도 미검증이며, Claude Desktop 모델 picker 제한도 남아 있다.
+
+### 2026-12-21 — 구조화 도구 왕복 및 실제 SSE/사용량 호환 후보
+
+- 담당 어울(Codex). Eoul-Gateway 인계로 기존 운영 `2c6694d`의 미지원 계약을 모의 재현했다. 도구/선택 옵션은 400, tool result 유실, SSE는 모델 완료 후 합성 전송 및 usage 누락이었다. Eoul의 Chat wire 계약과 대조해 별도 `codex/structured-tool-stream`에서 개선했다.
+- Chat 프로토콜 Provider 경로에서 역할 및 function call/result 보존, 도구 스키마와 선택 및 병렬 옵션 검증, upstream SSE 점진 전달·응답 usage/finish reason 변환, 오류/잘림/취소 시 upstream 종료 및 가짜 성공 종료 방지를 구현했다. 기존 seal·tenant·현재 미디어 변환 및 `store:false` 처리 경계를 유지한다. 기존 별도 text analysis 및 U12 회계 코드/DB는 수정하지 않았다. server-side 상태를 통한 도구 결과 이어붙이기는 지원 범위 밖이며 완전한 클라이언트 history를 요구한다.
+- RED: 두 신규 사례 실패 재현. GREEN: 대상 80 PASS, 미디어/tool history 및 기존 tenant/followup 검증 24 PASS. 첫 전체 검증 후 기존 상태 기반 도구 선언 회귀 1건 수정, 최종 WSL Linux 격리 PostgreSQL 전체 722 PASS / 6 SKIP / 0 FAIL, Ruff 및 mypy 90개 소스 통과. 기존 SKIP은 설치형 E2E·원격 브라우저 4건 및 Linux PowerShell 부재 2건이다.
+- 공급자 Solar Pro4 공식 문서상 context 512K, 최대 출력 128K, 입력+출력 예약은 context 이내다. 출처 https://console.upstage.ai/docs/models/history 및 https://console.upstage.ai/api/chat. Bridge 실효 토큰 최대치는 미검증이며, 4 MiB 요청 JSON, 현재 TextPart 200,000자, 32개 content parts, 게이트 sanitized text 200,000자, 신규 Chat 응답 8 MiB, 운영 모델 80초/프록시 115초의 제한을 적용한다. 위 공급자 토큰 최대치를 Bridge 한도라고 보고하지 않는다.
+- 현재 상태: 로컬 코드 및 대역 검증 완료. 실제 운영 후보 및 실제 호출은 승인 확인 전 미수행이며, Claude Desktop 실제 도구 왕복 및 Eoul usage/정산 검증은 미검증이다.

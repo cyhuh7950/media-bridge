@@ -54,6 +54,10 @@ class TextGenerationOptions:
     output_format: dict[str, Any] | None = field(default=None, repr=False)
     max_output_tokens: int | None = None
     store: bool | None = None
+    tools: list[dict[str, Any]] | None = field(default=None, repr=False)
+    tool_choice: str | dict[str, Any] | None = None
+    parallel_tool_calls: bool | None = None
+    include_usage: bool | None = None
 
     def __post_init__(self) -> None:
         if self.instructions is not None and not isinstance(self.instructions, str):
@@ -76,6 +80,10 @@ class TextGenerationOptions:
                 self.output_format,
                 self.max_output_tokens,
                 self.store,
+                self.tools,
+                self.tool_choice,
+                self.parallel_tool_calls,
+                self.include_usage,
             )
         )
 
@@ -90,6 +98,10 @@ def responses_generation_options(payload: dict[str, Any]) -> TextGenerationOptio
         "text",
         "max_output_tokens",
         "store",
+        "tools",
+        "tool_choice",
+        "parallel_tool_calls",
+        "stream_options",
     }:
         raise _error("Text Provider request contains unsupported fields.")
     instructions = payload.get("instructions")
@@ -106,7 +118,71 @@ def responses_generation_options(payload: dict[str, Any]) -> TextGenerationOptio
         output_format = _json_format(text["format"])
     if "store" in payload and payload["store"] is not False:
         raise _error("Only store=false is supported.")
-    return TextGenerationOptions(instructions, output_format, cap, payload.get("store"))
+    streaming = payload.get("stream", False)
+    if type(streaming) is not bool:
+        raise _error("Stream must be boolean.")
+    tools = None
+    names: set[str] = set()
+    if "tools" in payload:
+        raw_tools = payload["tools"]
+        if not isinstance(raw_tools, list) or not raw_tools:
+            raise _error("Tools must contain function declarations.")
+        tools = []
+        for raw in raw_tools:
+            if not isinstance(raw, dict) or raw.get("type") != "function":
+                raise _error("Only function tools are supported.")
+            function = raw.get("function", {k: v for k, v in raw.items() if k != "type"})
+            if "function" in raw and set(raw) != {"type", "function"}:
+                raise _error("Function declaration is malformed.")
+            if (
+                not isinstance(function, dict)
+                or not set(function).issubset({"name", "description", "parameters", "strict"})
+                or not isinstance(function.get("name"), str)
+                or not function["name"]
+                or function["name"] in names
+                or not isinstance(function.get("parameters", {}), dict)
+                or ("description" in function and not isinstance(function["description"], str))
+                or ("strict" in function and type(function["strict"]) is not bool)
+            ):
+                raise _error("Function declaration is malformed.")
+            names.add(function["name"])
+            tools.append({"type": "function", "function": function})
+    choice = payload.get("tool_choice")
+    if "tool_choice" in payload:
+        if isinstance(choice, str):
+            if choice not in {"none", "auto", "required"} or (choice == "required" and not names):
+                raise _error("Tool choice is unsupported.")
+        elif isinstance(choice, dict) and choice.get("type") == "function":
+            function = choice.get("function", {"name": choice.get("name")})
+            if (
+                set(choice) not in ({"type", "function"}, {"type", "name"})
+                or not isinstance(function, dict)
+                or set(function) != {"name"}
+                or not isinstance(function["name"], str)
+                or function["name"] not in names
+            ):
+                raise _error("Tool choice does not name a declared function.")
+            choice = {"type": "function", "function": function}
+        else:
+            raise _error("Tool choice is unsupported.")
+    parallel = payload.get("parallel_tool_calls")
+    if "parallel_tool_calls" in payload and type(parallel) is not bool:
+        raise _error("Parallel tool calls must be boolean.")
+    include_usage = None
+    if "stream_options" in payload:
+        stream_options = payload["stream_options"]
+        if (
+            not streaming
+            or not isinstance(stream_options, dict)
+            or set(stream_options) != {"include_usage"}
+            or type(stream_options["include_usage"]) is not bool
+        ):
+            raise _error("Stream options are unsupported.")
+        include_usage = stream_options["include_usage"]
+    return TextGenerationOptions(
+        instructions, output_format, cap, payload.get("store"),
+        tools, choice, parallel, include_usage,
+    )
 
 
 def _text_part(value: object) -> dict[str, str]:
@@ -147,6 +223,14 @@ def _message_content(role: str, value: object) -> list[dict[str, Any]]:
     if isinstance(value, str):
         output_type = "output_text" if role == "assistant" else "input_text"
         return [{"type": output_type, "text": value}]
+    if role == "assistant" and isinstance(value, list):
+        if not all(
+            isinstance(part, dict) and part.get("type") == "text"
+            and set(part) == {"type", "text"} and isinstance(part["text"], str)
+            for part in value
+        ):
+            raise _error("Assistant content is malformed.")
+        return [{"type": "output_text", "text": part["text"]} for part in value]
     if value is None and role == "assistant":
         return []
     raise _error("Chat message content is malformed.")
@@ -208,6 +292,12 @@ def chat_request_to_responses(payload: object) -> dict[str, Any]:
         if role == "tool":
             call_id = message.get("tool_call_id")
             output = message.get("content")
+            if isinstance(output, list) and all(
+                isinstance(part, dict) and part.get("type") == "text"
+                and set(part) == {"type", "text"} and isinstance(part["text"], str)
+                for part in output
+            ):
+                output = "\n".join(part["text"] for part in output)
             if not isinstance(call_id, str) or not isinstance(output, str):
                 raise _error("Chat tool message is malformed.")
             input_items.append(
@@ -260,6 +350,71 @@ def chat_request_to_responses(payload: object) -> dict[str, Any]:
     return result
 
 
+def responses_input_to_chat(value: object) -> list[dict[str, Any]]:
+    """Convert sealed text and function history into provider conversation messages."""
+    if isinstance(value, str):
+        return [{"role": "user", "content": value}]
+    if not isinstance(value, list) or not value:
+        raise _error("Text conversation is malformed.")
+    messages: list[dict[str, Any]] = []
+    pending: set[str] = set()
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, dict):
+            raise _error("Conversation item is malformed.")
+        kind = item.get("type")
+        if kind == "function_call":
+            call_id, name, arguments = (item.get(k) for k in ("call_id", "name", "arguments"))
+            if (
+                not isinstance(call_id, str) or not call_id or call_id in seen
+                or not isinstance(name, str) or not name
+                or not isinstance(arguments, str)
+            ):
+                raise _error("Function call is malformed.")
+            if messages and messages[-1]["role"] == "tool" and pending:
+                raise _error("Function calls cannot interrupt pending results.")
+            if not messages or messages[-1]["role"] != "assistant":
+                messages.append({"role": "assistant", "content": None})
+            messages[-1].setdefault("tool_calls", []).append({
+                "id": call_id, "type": "function",
+                "function": {"name": name, "arguments": arguments},
+            })
+            seen.add(call_id)
+            pending.add(call_id)
+        elif kind == "function_call_output":
+            call_id, output = item.get("call_id"), item.get("output")
+            if (
+                not isinstance(call_id, str) or call_id not in pending
+                or not isinstance(output, str)
+            ):
+                raise _error("Function output has no matching call.")
+            messages.append({"role": "tool", "tool_call_id": call_id, "content": output})
+            pending.remove(call_id)
+        else:
+            role, content = item.get("role"), item.get("content")
+            if pending or kind not in {None, "message"} or role not in {"user", "assistant"}:
+                raise _error("Conversation item is unsupported.")
+            if isinstance(content, str):
+                text = content
+            elif isinstance(content, list):
+                parts = []
+                for part in content:
+                    if (
+                        not isinstance(part, dict)
+                        or part.get("type") not in {"input_text", "output_text"}
+                        or not isinstance(part.get("text"), str)
+                    ):
+                        raise _error("Only gated text is supported.")
+                    parts.append(part["text"])
+                text = "\n".join(parts)
+            else:
+                raise _error("Message content is malformed.")
+            messages.append({"role": role, "content": text or None})
+    if pending:
+        raise _error("Function calls require matching results.")
+    return messages
+
+
 def _output_text(payload: dict[str, Any]) -> str:
     direct = payload.get("output_text")
     if isinstance(direct, str):
@@ -289,6 +444,19 @@ def chat_response_from_responses(body: bytes, *, request_model: str) -> bytes:
     if not isinstance(payload, dict) or not isinstance(payload.get("id"), str):
         raise ValueError("Responses response is malformed.")
     text = _output_text(payload)
+    calls = []
+    for item in payload.get("output", []) or []:
+        if not isinstance(item, dict) or item.get("type") != "function_call":
+            continue
+        if not all(isinstance(item.get(key), str) for key in ("call_id", "name", "arguments")):
+            raise ValueError("Responses function call is malformed.")
+        calls.append({
+            "id": item["call_id"], "type": "function",
+            "function": {"name": item["name"], "arguments": item["arguments"]},
+        })
+    message: dict[str, Any] = {"role": "assistant", "content": text if text or not calls else None}
+    if calls:
+        message["tool_calls"] = calls
     completion: dict[str, Any] = {
         "id": payload["id"],
         "object": "chat.completion",
@@ -297,14 +465,27 @@ def chat_response_from_responses(body: bytes, *, request_model: str) -> bytes:
         "choices": [
             {
                 "index": 0,
-                "message": {"role": "assistant", "content": text},
-                "finish_reason": "stop",
+                "message": message,
+                "finish_reason": (
+                    "length" if payload.get("status") == "incomplete"
+                    else "tool_calls" if calls else "stop"
+                ),
             }
         ],
     }
     if isinstance(payload.get("usage"), dict):
-        completion["usage"] = payload["usage"]
+        completion["usage"] = chat_usage(payload["usage"])
     return json.dumps(completion, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def chat_usage(usage: dict[str, Any]) -> dict[str, Any]:
+    return {
+        {
+            "input_tokens": "prompt_tokens", "output_tokens": "completion_tokens",
+            "input_tokens_details": "prompt_tokens_details",
+            "output_tokens_details": "completion_tokens_details",
+        }.get(key, key): value for key, value in usage.items()
+    }
 
 
 async def chat_stream_from_responses(
@@ -312,10 +493,13 @@ async def chat_stream_from_responses(
     *,
     response_id: str,
     request_model: str,
+    include_usage: bool = True,
 ) -> AsyncIterator[bytes]:
     emitted_role = False
-    buffer = ""
+    buffer = b""
     finished = False
+    calls: dict[int, int] = {}
+    terminal: dict[str, Any] | None = None
 
     def chunk(delta: dict[str, Any], finish_reason: str | None = None) -> bytes:
         body = {
@@ -327,48 +511,76 @@ async def chat_stream_from_responses(
         }
         return f"data: {json.dumps(body, ensure_ascii=False, separators=(',', ':'))}\n\n".encode()
 
-    async for raw in source:
-        buffer += raw.decode("utf-8", errors="strict")
-        while "\n\n" in buffer:
-            event, buffer = buffer.split("\n\n", 1)
-            data_lines = [
-                line[5:].strip() for line in event.splitlines() if line.startswith("data:")
-            ]
-            if not data_lines:
-                continue
-            data = "\n".join(data_lines)
-            if data == "[DONE]":
-                finished = True
-                break
-            try:
+    # Drain the transaction iterator before emitting DONE, so completion and state
+    # persistence cannot be confused with early disconnect or a failed source.
+    try:
+        async for raw in source:
+            buffer += raw
+            buffer = buffer.replace(b"\r\n", b"\n")
+            while b"\n\n" in buffer:
+                event, buffer = buffer.split(b"\n\n", 1)
+                data = b"\n".join(
+                    line[5:].strip() for line in event.splitlines() if line.startswith(b"data:")
+                )
+                if not data or data == b"[DONE]":
+                    continue
                 event_body = json.loads(data)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(event_body, dict):
-                continue
-            event_type = event_body.get("type")
-            if event_type == "response.output_text.delta":
-                delta = event_body.get("delta")
-                if isinstance(delta, str):
-                    if not emitted_role:
-                        yield chunk({"role": "assistant", "content": ""})
-                        emitted_role = True
-                    yield chunk({"content": delta})
-            elif event_type == "response.completed":
-                if not emitted_role:
+                if not isinstance(event_body, dict):
+                    raise ValueError("Malformed response event.")
+                event_type = event_body.get("type")
+                if finished:
+                    raise ValueError("Event received after terminal response.")
+                if not emitted_role and event_type in (
+                    "response.output_text.delta", "response.output_item.added",
+                    "response.function_call_arguments.delta",
+                ):
                     yield chunk({"role": "assistant", "content": ""})
                     emitted_role = True
-                yield chunk({}, "stop")
-                yield b"data: [DONE]\n\n"
-                finished = True
-                break
-        if finished:
-            break
-    if not finished:
+                if event_type == "response.output_text.delta":
+                    yield chunk({"content": event_body["delta"]})
+                elif event_type == "response.output_item.added":
+                    item = event_body["item"]
+                    if item.get("type") == "function_call":
+                        index = event_body["output_index"]
+                        calls[index] = len(calls)
+                        yield chunk({"tool_calls": [{
+                            "index": calls[index], "id": item["call_id"], "type": "function",
+                            "function": {"name": item["name"], "arguments": ""},
+                        }]})
+                elif event_type == "response.function_call_arguments.delta":
+                    yield chunk({"tool_calls": [{
+                        "index": calls[event_body["output_index"]],
+                        "function": {"arguments": event_body["delta"]},
+                    }]})
+                elif event_type in {"response.completed", "response.incomplete"}:
+                    terminal = event_body.get("response") or {}
+                    if event_type == "response.incomplete":
+                        terminal = {**terminal, "status": "incomplete"}
+                    finished = True
+                elif event_type in {"response.failed", "error", "media_bridge.error"}:
+                    raise ValueError("Provider response failed.")
+        if not finished or terminal is None or buffer.strip():
+            raise ValueError("Response stream did not complete.")
         if not emitted_role:
             yield chunk({"role": "assistant", "content": ""})
-        yield chunk({}, "stop")
+        reason = "length" if terminal.get("status") == "incomplete" else (
+            "tool_calls" if calls else "stop"
+        )
+        yield chunk({}, reason)
+        usage = terminal.get("usage")
+        if include_usage and isinstance(usage, dict):
+            body = {
+                "id": response_id, "object": "chat.completion.chunk", "created": int(time.time()),
+                "model": request_model, "choices": [], "usage": chat_usage(usage),
+            }
+            yield f"data: {json.dumps(body, separators=(',', ':'))}\n\n".encode()
         yield b"data: [DONE]\n\n"
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError("Malformed response event.") from error
+    finally:
+        close = getattr(source, "aclose", None)
+        if callable(close):
+            await close()
 
 
 __all__ = [

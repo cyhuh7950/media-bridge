@@ -134,6 +134,41 @@ def _subject() -> DataPlaneSubject:
 
 
 @pytest.mark.asyncio
+async def test_tool_history_keeps_media_gate_and_tenant_boundary(tmp_path: Path) -> None:
+    transaction, downstream = _transaction(tmp_path)
+    payload = {
+        "model": "text-model", "store": False,
+        "input": [
+            {"role": "user", "content": [{"type": "input_text", "text": "earlier"}]},
+            {"type": "function_call", "call_id": "call-1", "name": "lookup", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "call-1", "output": "value=42"},
+            {"role": "user", "content": [{"type": "input_image", "image_url": image_uri()}]},
+        ],
+    }
+    result = await transaction.invoke(payload, subject=_subject())
+    assert result.status == "completed"
+    sealed = downstream.requests[0].payload
+    assert sealed["input"][1]["call_id"] == "call-1"
+    assert sealed["input"][2]["output"] == "value=42"
+    assert "input_image" not in json.dumps(sealed)
+    assert "ERROR 104" in json.dumps(sealed)
+
+    payload["input"][2]["output"] = image_uri()
+    result = await transaction.invoke(payload, subject=_subject())
+    assert result.status == "blocked"
+    assert len(downstream.requests) == 1
+    denied = await transaction.invoke(
+        {"model": "text-model", "input": "safe", "previous_response_id": "resp_gateway"},
+        subject=DataPlaneSubject(
+            credential_selector="other-client", tenant_id="other-tenant",
+            scopes=frozenset({"responses:invoke"}),
+        ),
+    )
+    assert denied.status == "blocked"
+    assert len(downstream.requests) == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "payload",
     [

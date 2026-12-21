@@ -22,12 +22,14 @@ from media_bridge.backends import (
     SecretConfigurationError,
     load_secret,
 )
+from media_bridge.llm_backends import ProviderChatError
 from media_bridge.openai_chat import (
     ChatNormalizationError,
     TextGenerationOptions,
     responses_generation_options,
 )
 from media_bridge.receipts import GateReceiptSigner, ReceiptValidationError
+from media_bridge_gateway.chat_provider import chat_provider_stream, translate_chat_response
 from media_bridge_gateway.contracts import (
     DownstreamError,
     DownstreamGuardError,
@@ -533,6 +535,19 @@ class _OptionsBackend(Protocol):
     ) -> AnalysisResult: ...
 
 
+@runtime_checkable
+class _ChatBackend(Protocol):
+    @property
+    def supports_chat(self) -> bool: ...
+
+    @property
+    def model_read_timeout(self) -> int | None: ...
+
+    async def generate_chat(
+        self, *, input_value: object, options: TextGenerationOptions, stream: bool,
+    ) -> httpx.Response: ...
+
+
 class ProviderResponsesDownstream:
     """Resolve a model through one verified snapshot before text-only execution."""
 
@@ -604,6 +619,22 @@ class ProviderResponsesDownstream:
                     "The configured Provider cannot serve this model.",
                 ) from error
             output_model = request.target_id
+        if isinstance(backend, _ChatBackend) and backend.supports_chat:
+            return await self._invoke_chat(backend, request, options, output_model)
+        if any(value is not None for value in (
+            options.tools, options.tool_choice, options.parallel_tool_calls, options.include_usage,
+        )) or (
+            isinstance(request.payload.get("input"), list)
+            and any(
+                isinstance(item, dict)
+                and item.get("type") in {"function_call", "function_call_output"}
+                for item in request.payload["input"]
+            )
+        ):
+            raise DownstreamError(
+                "downstream_options_unsupported",
+                "This backend cannot preserve tool or stream options.", http_status=400,
+            )
         prompt = _text_from_responses_payload(request.payload)
         if not prompt:
             raise DownstreamError(
@@ -670,6 +701,49 @@ class ProviderResponsesDownstream:
             response_id=response_id,
             status_code=200,
         )
+
+    async def _invoke_chat(
+        self, backend: _ChatBackend, request: SealedGatewayRequest,
+        options: TextGenerationOptions, model: str,
+    ) -> GatewayResponse:
+        streaming = request.payload.get("stream") is True
+        try:
+            response = await backend.generate_chat(
+                input_value=request.payload.get("input"), options=options, stream=streaming,
+            )
+        except ChatNormalizationError as error:
+            raise DownstreamError(
+                "downstream_payload_invalid", "Text conversation is invalid.", http_status=400,
+            ) from error
+        except ProviderChatError as error:
+            status = {"timeout": 504, "rate_limit": 429, "unsupported_options": 400}.get(
+                error.code, 502,
+            )
+            raise DownstreamError(
+                f"downstream_{error.code}", "Configured Provider rejected the request.",
+                http_status=status,
+            ) from error
+        response_id = f"resp_{secrets.token_urlsafe(18)}"
+        if streaming:
+            if response.headers.get("content-type", "").partition(";")[0] != "text/event-stream":
+                await response.aclose()
+                raise DownstreamError("downstream_invalid_response", "Provider did not stream.")
+            return GatewayResponse(
+                body=b"", content_type="text/event-stream", response_id=response_id,
+                status_code=200, stream=chat_provider_stream(
+                    response, response_id=response_id, model=model,
+                    timeout=backend.model_read_timeout,
+                    require_usage=options.include_usage is True,
+                ),
+            )
+        try:
+            body = translate_chat_response(response, response_id=response_id, model=model)
+            return GatewayResponse(
+                body=_canonical_json(body), content_type="application/json",
+                response_id=response_id, status_code=200,
+            )
+        finally:
+            await response.aclose()
 
     def _provider_for_target(self, target_id: str) -> dict[str, object]:
         assert self._snapshot is not None
