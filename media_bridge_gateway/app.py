@@ -654,12 +654,27 @@ def build_gateway_app(
             gateway_response = result.response
             model = str(responses_payload["model"])
             if gateway_response.stream is not None:
+                options = responses_payload.get("stream_options")
+                include_usage = isinstance(options, dict) and options.get("include_usage") is True
+                source_stream = gateway_response.stream
+
+                async def safe_chat_stream() -> AsyncIterator[bytes]:
+                    try:
+                        async for chunk in chat_stream_from_responses(
+                            source_stream,
+                            response_id=gateway_response.response_id,
+                            request_model=model,
+                            include_usage=include_usage,
+                        ):
+                            yield chunk
+                    except (DownstreamError, ValueError) as error:
+                        code = error.code if isinstance(error, DownstreamError) else "stream_failed"
+                        current_event_status.set(code)
+                        body = {"error": {"code": code, "message": "Model stream failed."}}
+                        yield f"data: {json.dumps(body, separators=(',', ':'))}\n\n".encode()
+
                 return StreamingResponse(
-                    chat_stream_from_responses(
-                        gateway_response.stream,
-                        response_id=gateway_response.response_id,
-                        request_model=model,
-                    ),
+                    safe_chat_stream(),
                     status_code=gateway_response.status_code,
                     media_type="text/event-stream",
                 )

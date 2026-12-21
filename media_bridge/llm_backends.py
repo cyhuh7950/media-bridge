@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -17,13 +19,19 @@ from media_bridge.backends import (
     _failure_code,
     post_model,
 )
-from media_bridge.openai_chat import TextGenerationOptions
+from media_bridge.openai_chat import TextGenerationOptions, responses_input_to_chat
 from media_bridge.reasoning import (
     ReasoningCapability,
     ReasoningEffort,
     reasoning_capability,
     reasoning_payload_fields,
 )
+
+
+class ProviderChatError(RuntimeError):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 class _ProviderTextBackend:
@@ -50,6 +58,96 @@ class _ProviderTextBackend:
         self._client = client
         self._read_timeout_seconds = read_timeout_seconds
 
+    @property
+    def supports_chat(self) -> bool:
+        return self._protocol == "openai-chat-completions"
+
+    @property
+    def model_read_timeout(self) -> int | None:
+        return self._read_timeout_seconds
+
+    async def generate_chat(
+        self, *, input_value: object, options: TextGenerationOptions, stream: bool,
+    ) -> httpx.Response:
+        if not self.supports_chat or (
+            options.store is False and self._catalog_id != "openai"
+            and (
+                self._catalog_id != "upstage-solar"
+                or self._endpoint != "https://api.upstage.ai/v1/chat/completions"
+                or self._model not in {"solar-pro3", "solar-pro4", "solar-pro-4"}
+            )
+        ):
+            raise ProviderChatError("unsupported_options")
+        messages = responses_input_to_chat(input_value)
+        messages.insert(0, {"role": "system", "content": (
+            options.instructions if options.instructions is not None
+            else "Analyze only the supplied text context."
+        )})
+        payload: dict[str, Any] = {"model": self._model, "messages": messages}
+        if options.max_output_tokens is not None:
+            cap_field = "max_completion_tokens" if self._catalog_id == "openai" else "max_tokens"
+            payload[cap_field] = options.max_output_tokens
+        if options.output_format is not None:
+            kind = options.output_format["type"]
+            payload["response_format"] = (
+                {
+                    "type": "json_schema",
+                    "json_schema": {
+                        key: value for key, value in options.output_format.items() if key != "type"
+                    },
+                }
+                if kind == "json_schema" else {"type": kind}
+            )
+        if options.store is False and self._catalog_id == "openai":
+            payload["store"] = False
+        for field in ("tools", "tool_choice", "parallel_tool_calls"):
+            value = getattr(options, field)
+            if value is not None:
+                payload[field] = value
+        if stream:
+            payload["stream"] = True
+            payload["stream_options"] = {"include_usage": True}
+        try:
+            payload.update(reasoning_payload_fields(self._capability, self._effort))
+            secret = self._credential_loader().strip()
+            if not secret:
+                raise SecretConfigurationError("provider credential is empty")
+        except (SecretConfigurationError, ValueError) as error:
+            raise ProviderChatError("configuration") from error
+        try:
+            if not stream:
+                response = await post_model(
+                    self._client, self._endpoint, headers=self._headers(secret),
+                    payload=payload, read_timeout_seconds=self._read_timeout_seconds,
+                )
+            else:
+                deadline = (
+                    time.monotonic() + self._read_timeout_seconds
+                    if self._read_timeout_seconds is not None else None
+                )
+                timeout = self._client.timeout
+                if self._read_timeout_seconds is not None:
+                    timeout = httpx.Timeout(
+                        connect=timeout.connect, read=self._read_timeout_seconds,
+                        write=timeout.write, pool=timeout.pool,
+                    )
+                request = self._client.build_request(
+                    "POST", self._endpoint, headers=self._headers(secret),
+                    json=payload, timeout=timeout,
+                )
+                async with asyncio.timeout(self._read_timeout_seconds):
+                    response = await self._client.send(request, stream=True)
+                response.extensions["media_bridge_stream_deadline"] = deadline
+        except (TimeoutError, httpx.TimeoutException) as error:
+            raise ProviderChatError("timeout") from error
+        except httpx.RequestError as error:
+            raise ProviderChatError("transport") from error
+        if response.status_code >= 300:
+            code = _failure_code(response)
+            await response.aclose()
+            raise ProviderChatError(code)
+        return response
+
     async def analyze(self, *, context: str, user_request: str) -> AnalysisResult:
         return await self._analyze(context=context, user_request=user_request, options=None)
 
@@ -72,6 +170,10 @@ class _ProviderTextBackend:
                 or self._model not in {"solar-pro3", "solar-pro4"}
             )
         ):
+            return AnalysisResult(BackendStatus.FAILURE, error_code="unsupported_options")
+        if any(value is not None for value in (
+            options.tools, options.tool_choice, options.parallel_tool_calls, options.include_usage,
+        )):
             return AnalysisResult(BackendStatus.FAILURE, error_code="unsupported_options")
         return await self._analyze(context=context, user_request=user_request, options=options)
 

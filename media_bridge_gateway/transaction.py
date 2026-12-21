@@ -117,6 +117,21 @@ def _build_downstream_payload(
     }
     rebuilt["model"] = prepared.target_id
     rebuilt["input"] = _rebuilt_input(prepared)
+    if normalized.input_had_media and normalized.previous_state is None:
+        original_input = raw_payload.get("input")
+        if isinstance(original_input, list) and any(
+            isinstance(item, dict) and item.get("type") in {"function_call", "function_call_output"}
+            for item in original_input
+        ):
+            # Retain only history already checked by the normalizer. Replace the
+            # current user media with the gate-produced content, before sealing.
+            items = copy.deepcopy(original_input)
+            current_index = max(
+                index for index, item in enumerate(items)
+                if isinstance(item, dict) and item.get("role") == "user"
+            )
+            items[current_index:current_index + 1] = rebuilt["input"]
+            rebuilt["input"] = items
     return rebuilt
 
 
@@ -171,6 +186,21 @@ class GatewayTransaction:
             )
         except ResponsesNormalizationError as error:
             return _blocked(error.code, error.safe_message)
+
+        if (
+            isinstance(payload, dict)
+            and normalized.previous_state is not None
+            and isinstance(payload.get("input"), list)
+            and any(
+                isinstance(item, dict) and item.get("type") == "function_call_output"
+                for item in payload["input"]
+            )
+            and "tools" in payload
+        ):
+            return _blocked(
+                "tool_state_unsupported",
+                "Tool calls require complete client-supplied conversation history.",
+            )
 
         state_policy_failure = self._check_state_capability(normalized)
         if state_policy_failure is not None:
