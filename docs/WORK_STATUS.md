@@ -679,3 +679,9 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - Eoul-Gateway 담당 최종 인계: Eoul 자체 추론 라우팅의 403 오류 보정본 `ea011120`을 daon에 배포한 후 동일 Claude Desktop 검수 채팅의 `claude-mb-pro4`에서 정상 확인 문구 표시 및 응답 완료(PASS). Media Bridge 운영 버전은 기존 `9033e898`이다.
 - Eoul audit 331, request `bfbd397c-09da-48ae-ba1d-279bbdb7d42a`, 05:45:21 UTC, generation 242, 단일 completed attempt/settled, 공급자 측 측정 input 44,627 / output 43 tokens, Eoul 설정 단가 기준 추정 44,842µ$를 담당자로부터 전달받았다. 실제 공급자 청구액을 독립 대조한 결과는 아니다.
 - Eoul tool verifier 두 턴 성공(evidence `ac2ca7d9-93d4-46f3-bb06-7cb5eeb671e9`) 및 실제 stream verifier usage·stop/DONE 성공에 이어 Claude Desktop 실제 대화까지 검증했다. 해당 인수 결과로 앞선 Claude Desktop 실사용 미확인 상태를 해소한다. Bridge 별도 최대 토큰 실효 한도 및 U12 별도 회계 정산 검증은 여전히 미확인이다. 이번 후속 기록 작업에서 모델 호출·운영 변경은 수행하지 않았다.
+
+### 2026-12-21 — 최종 운영 및 저장소 정리
+
+- 담당 어울(Codex). 신산님 지시에 따라 최종 인수 기록 PR #25의 병합 main `7ccd1d3`과 원격 main의 커밋·소스 트리·WORK_STATUS Git 객체 일치, ahead/behind 0/0, 원격 branch main 하나 및 추가 worktree 0개를 확인했다.
+- 실제 sinsan-server Data `9033e898` healthy, Control `3b00750` healthy, 모델 80초 및 Gateway NPM 115초를 재확인했다. 운영 소스와 최종 기록용 main의 차이는 문서 기록이다. 앞선 724 PASS/6 SKIP/0 FAIL과 Claude Desktop 실제 응답 PASS를 최종 검증 근거로 유지한다. 신규 공급자 호출 및 운영 변경 0건.
+- 이전 테스트 임시 DB/파일 부재 확인, 빈 작업 폴더 및 이번 작업의 이용 중인 컨테이너가 없는 로컬 QA 이미지 정리 완료. 기존 개발환경(.env, .venv, web/node_modules)과 운영 복귀 이미지는 보존했다. 이 기록의 문서 전용 PR 병합 후 해당 branch/worktree를 정리하고 로컬·원격 main 및 clean 상태를 최종 확인한다.
