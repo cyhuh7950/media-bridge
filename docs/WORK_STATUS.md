@@ -642,3 +642,12 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - RED: provider 합성 테스트 3건 및 Gateway 상태 테스트 2건 실패 확인. GREEN: 대상 76개 통과. WSL Linux 격리 PostgreSQL에서 전체 716 PASS / 6 SKIP / 0 FAIL, Ruff 전체 통과, mypy 89개 소스 통과. npm 83 PASS / 4 SKIP / 0 FAIL. Windows 실행의 기존 Linux 전용 O_DIRECTORY 실패 3건은 WSL에서 통과했고, 공개 설치 문서의 내부 도메인 노출 검사 및 기존 lint 5건은 보정했다. Linux skip은 별도 설치형 E2E/원격 HTTPS 브라우저 4건과 PowerShell 미설치 2건이다.
 - 기준 운영: Data/Control 모두 `3b00750` healthy, Data 80초, Proxy Host 25의 유효 115초와 nginx -t 성공. U12 schema는 기존 운영 배포 상태를 유지한다. 신산님 병합·운영 반영 지시에 따라 Data 소스 변경만 배포할 예정이며 Control, DB, NPM 및 ysna는 변경 대상에서 제외한다.
 - 실제 OmniRoute 재시험 및 U12 A12 실제 공급자 정산은 미검증이다. 본 변경에 따른 실모델 호출 0건. 운영 배포 후 Eoul 담당에게 정확한 후보와 실제 연결 재검증 필요 사항을 인계한다.
+
+### 2026-12-21 — U12 및 OmniRoute 호환 수정 운영 반영
+
+- PR #20으로 검증 후보 `56e016a`를 main `2c6694db602ed9681a5066afdae1908d803f2a4c`에 병합했다. 소스 트리 차이 없음과 원격 병합을 확인했다.
+- sinsan-server에서 main의 tracked source 아카이브로 Data 이미지 `media-bridge-data:0.1.0-sinsan-2c6694d`를 빌드했다. image ID `sha256:a5093cf16f3dc51c57d7d6a9d24a6f813a60ebd8be271baeb9c613e66534e412`, revision label 일치, 이미지 및 운영 컨테이너 파서 smoke PASS.
+- 이전 U12 overlay를 복사한 `u12-candidate-2c6694d/compose.u12-accounting.yaml`에서 Data 이미지 태그 한 항목만 바꿨다. 전체 렌더링의 다른 항목 동일 확인 후 Data만 재기동했다. Data 및 기존 Control healthy, Control ID/이미지/시작시각 일치, Data 80초, 기존 NPM Proxy Host 25의 115초·nginx -t 성공, 공개 Gateway 비인증 401 및 Control 200. DB migration, NPM 재설정 및 ysna 변경 없음.
+- 복귀: 서버 `/home/ubuntu/deploy/media-bridge`에서 기존 `compose.sinsan.yaml`와 `u12-candidate-3b00750/compose.u12-accounting.yaml`을 사용해 `docker compose -f compose.sinsan.yaml -f u12-candidate-3b00750/compose.u12-accounting.yaml up -d --no-deps media-bridge-data` 실행 후 health, HTTPS, 80초/115초 확인. 기존 Compose 두 파일의 SHA256이 배포 전후 동일하며 기존 Data 이미지 `3b00750`을 보존했다.
+- Eoul-Gateway 담당 세션에 운영 반영, 검증 근거 및 실제 OmniRoute 연결 재시험 요청을 인계했다. 실모델 호출 0건. 실제 연결 400 해소 및 A12 실제 정산은 아직 미검증이다.
+- 후속 인계 결과: Eoul-Gateway 담당이 동일 OmniRoute `claude/mbs/uss/solar-pro4` Messages API에 합성 텍스트 1회 실제 호출해 HTTP 200, 예상 확인문구 일치, 모델 `uss/solar-pro4`, stop `end_turn`, 요청 ID `8ba72764-f067-4c75-9ef9-3efcd67b5c56`를 보고했다. 기존 HTTP 400의 정상 추론 해소를 확인했다. input_tokens 132 / output_tokens 0 산정 정확성과 A12 실제 공급자 정산은 별도 미검증이며, Claude Desktop 모델 picker 제한도 남아 있다.
