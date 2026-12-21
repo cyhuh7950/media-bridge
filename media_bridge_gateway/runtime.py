@@ -6,7 +6,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from media_bridge.backends import AnalysisBackend
 from media_bridge.config_snapshot import (
@@ -103,6 +103,41 @@ class GenerationFactory(Protocol):
     def build(self, snapshot: SignedSnapshot) -> GatewayGeneration: ...
 
 
+def _snapshot_analysis_profile(snapshot: SignedSnapshot) -> Literal["generic", "document"] | None:
+    # Legacy installation snapshots without routing data used the combined profile.
+    if "routing_profiles" not in snapshot.body:
+        return "generic"
+    routes = snapshot.body.get("routing_profiles")
+    providers = snapshot.body.get("providers")
+    if not isinstance(routes, list) or not isinstance(providers, list):
+        return None
+    catalog = {
+        p.get("id"): p.get("catalog_id")
+        for p in providers
+        if isinstance(p, dict) and p.get("enabled") is True and isinstance(p.get("id"), str)
+        and isinstance(p.get("catalog_id"), str)
+    }
+    plans: set[frozenset[object]] = set()
+    for route in routes:
+        if not isinstance(route, dict) or route.get("enabled") is not True:
+            continue
+        selected = route.get("analysis_provider_ids")
+        if not isinstance(selected, list) or not selected or any(
+            not isinstance(item, str) or item not in catalog for item in selected
+        ):
+            return None
+        plans.add(frozenset(catalog[item] for item in selected))
+        if any(list(catalog.values()).count(catalog[item]) != 1 for item in selected):
+            return None
+    # Eoul's external target ID is not a Bridge model ID. An unambiguous configured
+    # analysis plan is required; do not select an arbitrary enabled routing profile.
+    if plans == {frozenset({"upstage-document-parse"})}:
+        return "document"
+    if plans == {frozenset({"upstage-document-parse", "openai-vision"})}:
+        return "generic"
+    return None
+
+
 class GatewayTransactionFactory:
     """Build Core gate and downstream from the same verified snapshot."""
 
@@ -127,6 +162,7 @@ class GatewayTransactionFactory:
 
     def build(self, snapshot: SignedSnapshot) -> GatewayGeneration:
         gate = self._gate_factory(snapshot)
+        gate.analysis_profile = _snapshot_analysis_profile(snapshot)
         downstream = self._downstream_factory(snapshot)
         credential_verifier = SnapshotCredentialVerifier(
             snapshot=snapshot,

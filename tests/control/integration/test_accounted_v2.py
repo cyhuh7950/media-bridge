@@ -39,9 +39,14 @@ from tests.gateway.integration.test_mcp_v2 import BASE_URL, rpc
 from tests.gateway.integration.test_mcp_v2_prepare import SETTINGS, v2_request
 
 
+@pytest.mark.parametrize("document_only", [False, True])
 def test_signed_quote_claim_receipt_and_no_replay(
-    migrated_postgres: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    migrated_postgres: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, document_only: bool
 ) -> None:
+    cap = 10000 if document_only else 11200
+    calculated = 10000 if document_only else 10060
+    expected_calls = ["ocr.test"] if document_only else ["ocr.test", "vision.test"]
+    profile = "document" if document_only else "generic"
     database = Database(migrated_postgres)
     now = datetime.now(UTC)
     with database.session() as session:
@@ -120,7 +125,8 @@ def test_signed_quote_claim_receipt_and_no_replay(
         vision_model="vision-model",
     )
     runtime, _, assets = build_test_runtime(
-        tmp_path, ocr=ocr, vision=vision, scopes=["mcp:invoke", "accounting:invoke"]
+        tmp_path, ocr=ocr, vision=vision, scopes=["mcp:invoke", "accounting:invoke"],
+        analysis_route=document_only,
     )
     app = build_gateway_app(
         runtime=runtime,
@@ -147,7 +153,7 @@ def test_signed_quote_claim_receipt_and_no_replay(
             verify_accounting(
                 SignedAccountingEnvelope.model_validate(quote), {"bridge": bridge_key.public_key()}
             )
-            assert quote["payload"]["cap_micros"] == 11200
+            assert quote["payload"]["cap_micros"] == cap
             assert calls == []
             ticket = AccountingTicket(
                 version="media-bridge-accounting/v1",
@@ -159,7 +165,7 @@ def test_signed_quote_claim_receipt_and_no_replay(
                 binding_digest=accounting_digest(binding.model_dump(mode="json")),
                 quote_digest=accounting_digest(quote),
                 allocation_id="allocation",
-                cap_micros=11200,
+                cap_micros=cap,
                 policy_revision=1,
                 nonce="nonce",
                 issued_at_ms=quote["payload"]["issued_at_ms"],
@@ -215,9 +221,9 @@ def test_signed_quote_claim_receipt_and_no_replay(
                 SignedAccountingEnvelope.model_validate(receipt),
                 {"bridge": bridge_key.public_key()},
             )
-            assert receipt["payload"]["calculated_micros"] == 10060
+            assert receipt["payload"]["calculated_micros"] == calculated
             assert receipt["payload"]["retained_micros"] == 0
-            assert calls == ["ocr.test", "vision.test"]
+            assert calls == expected_calls
             duplicate = call(
                 client,
                 "prepare_for_model_accounted",
@@ -232,15 +238,17 @@ def test_signed_quote_claim_receipt_and_no_replay(
                 "state": "NOT_FOUND",
                 "receipt": None,
             }
-            assert calls == ["ocr.test", "vision.test"]
+            assert calls == expected_calls
         with database.session() as session:
             rows = list(session.scalars(select(BridgeAccountedRequest)))
             assert len(rows) == 1 and rows[0].unclaimed_micros == 0
             budget = session.get(BridgeTenantBudget, "client-gateway-client")
-            assert budget.spent_micros == 10060 and budget.held_micros == 0
+            assert budget.spent_micros == calculated and budget.held_micros == 0
         view = ProviderAccountingReader(database).list()
-        assert len(view) == 2
-        assert {row["calculated_micros"] for row in view} == {10000, 60}
+        assert len(view) == len(expected_calls)
+        assert {row["calculated_micros"] for row in view} == (
+            {10000} if document_only else {10000, 60}
+        )
         assert {row["provider_billed_micros"] for row in view} == {None}
         assert {row["accounting_state"] for row in view} == {"SETTLED"}
         assert "ERROR 104" not in repr(view)
@@ -249,7 +257,9 @@ def test_signed_quote_claim_receipt_and_no_replay(
             {**request, "request_id": "interrupted-request", "idempotency_key": "interrupted-key"}
         )
         interrupted_binding = request_binding(interrupted_request)
-        interrupted_quote = accounting.quote(interrupted_binding, "client-gateway-client", 1)
+        interrupted_quote = accounting.quote(
+            interrupted_binding, "client-gateway-client", 1, profile
+        )
         interrupted_ticket = ticket.model_copy(
             update={
                 "binding_digest": accounting_digest(interrupted_binding.model_dump(mode="json")),
@@ -288,6 +298,7 @@ asyncio.run(service.prepare(
     SignedAccountingEnvelope.model_validate(data["quote"]),
     SignedAccountingEnvelope.model_validate(data["ticket"]),
     tenant_id="client-gateway-client", policy_revision=1, convert=terminate,
+    analysis_profile=data["profile"],
 ))
 """
         process = subprocess.run(  # noqa: S603 - fixed interpreter and static synthetic child program
@@ -295,6 +306,7 @@ asyncio.run(service.prepare(
             input=json.dumps(
                 {
                     "database": migrated_postgres,
+                    "profile": profile,
                     "bridge": bridge_key.private_bytes(
                         Encoding.Raw, PrivateFormat.Raw, NoEncryption()
                     ).hex(),
@@ -342,10 +354,10 @@ asyncio.run(service.prepare(
             )
         )
         assert held == {"state": "HOLD", "result": None, "receipt": None}
-        assert calls == ["ocr.test", "vision.test"]
+        assert calls == expected_calls
         with database.session() as session:
             budget = session.get(BridgeTenantBudget, "client-gateway-client")
-            assert budget.spent_micros == 10060 and budget.held_micros == 11200
+            assert budget.spent_micros == calculated and budget.held_micros == cap
 
         class Later(datetime):
             @classmethod
@@ -361,10 +373,10 @@ asyncio.run(service.prepare(
         assert restored == restarted.receipt(
             interrupted_binding.idempotency_digest, "client-gateway-client"
         )
-        assert calls == ["ocr.test", "vision.test"]
+        assert calls == expected_calls
         with database.session() as session:
             budget = session.get(BridgeTenantBudget, "client-gateway-client")
-            assert budget.spent_micros == 10060 and budget.held_micros == 0
+            assert budget.spent_micros == calculated and budget.held_micros == 0
     finally:
         asyncio.run(http.aclose())
         database.close()

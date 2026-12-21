@@ -92,20 +92,29 @@ class AccountedV2Service:
         bridge_key: Ed25519PrivateKey,
         ticket_keys: dict[str, Ed25519PublicKey],
         ocr_provider: str,
-        vision_provider: str,
-        vision_model: str,
+        vision_provider: str | None,
+        vision_model: str | None,
     ) -> None:
         self._database = database
         self._key_id = bridge_key_id
         self._key = bridge_key
         self._ticket_keys = ticket_keys
-        self._providers = (
+        self._providers: tuple[tuple[str, str, str], ...] = (
             ("OCR", ocr_provider, "document-parse"),
-            ("VISION", vision_provider, vision_model),
         )
+        if vision_provider and vision_model:
+            self._providers += (("VISION", vision_provider, vision_model),)
+
+    def _price_providers(self, analysis_profile: str | None) -> tuple[tuple[str, str, str], ...]:
+        if analysis_profile == "document":
+            return self._providers[:1]
+        if analysis_profile == "generic" and len(self._providers) == 2:
+            return self._providers
+        raise ValueError("analysis route is unavailable")
 
     def quote(
-        self, binding: AccountingBinding, tenant_id: str, policy_revision: int
+        self, binding: AccountingBinding, tenant_id: str, policy_revision: int,
+        analysis_profile: str | None = "generic",
     ) -> SignedAccountingEnvelope:
         now = datetime.now(UTC)
         with self._database.session() as session:
@@ -113,7 +122,7 @@ class AccountedV2Service:
             if budget is None or budget.blocked:
                 raise ValueError("accounting budget unavailable")
             stages = []
-            for stage, provider, model in self._providers:
+            for stage, provider, model in self._price_providers(analysis_profile):
                 rates = list(
                     session.scalars(
                         select(BridgePriceRule).where(
@@ -147,6 +156,7 @@ class AccountedV2Service:
         ticket: AccountingTicket,
         quote_digest: str,
         ticket_digest: str,
+        analysis_profile: str | None,
     ) -> tuple[UUID, bool]:
         binding_digest = accounting_digest(quote.binding.model_dump(mode="json"))
         with self._database.session() as session:
@@ -177,7 +187,8 @@ class AccountedV2Service:
             ):
                 raise ValueError("accounting budget exceeded")
             now = datetime.now(UTC)
-            for stage, provider, model in self._providers:
+            current_stages = []
+            for stage, provider, model in self._price_providers(analysis_profile):
                 rates = list(
                     session.scalars(
                         select(BridgePriceRule).where(
@@ -188,8 +199,9 @@ class AccountedV2Service:
                         )
                     )
                 )
-                if price_stage(rates, stage, provider, model) not in quote.price_stages:
-                    raise ValueError("quoted price no longer valid")
+                current_stages.append(price_stage(rates, stage, provider, model))
+            if current_stages != quote.price_stages:
+                raise ValueError("quoted price or analysis route no longer valid")
             claim_id = uuid4()
             session.add(
                 BridgeAccountedRequest(
@@ -283,7 +295,8 @@ class AccountedV2Service:
             complete = (
                 result is not None
                 and provider_call_allowed(result)
-                and [a["stage"] for a in attempts] == ["OCR", "VISION"]
+                and [a["stage"] for a in attempts]
+                == [stage["stage"] for stage in quote.price_stages]
                 and all(a["state"] == "SETTLED" for a in attempts)
             )
             calculated = [a["calculated_micros"] for a in attempts]
@@ -352,6 +365,7 @@ class AccountedV2Service:
         tenant_id: str,
         policy_revision: int,
         convert: Callable[[InteropV2Request, str], Awaitable[InteropV2Result]],
+        analysis_profile: str | None = "generic",
     ) -> dict[str, Any]:
         verify_accounting(signed_quote, {self._key_id: self._key.public_key()})
         verify_accounting(signed_ticket, self._ticket_keys)
@@ -378,7 +392,7 @@ class AccountedV2Service:
         ):
             raise ValueError("accounting ticket binding or lifetime rejected")
         claim_id, created = await asyncio.to_thread(
-            self._claim, quote, ticket, quote_digest, ticket_digest
+            self._claim, quote, ticket, quote_digest, ticket_digest, analysis_profile
         )
         if not created:
             previous = await asyncio.to_thread(self.receipt, binding.idempotency_digest, tenant_id)

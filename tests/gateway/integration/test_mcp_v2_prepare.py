@@ -76,9 +76,10 @@ def call_prepare(
     ocr: FakeOcr | None = None,
     settings: V2Settings = SETTINGS,
     workspace_factory: Any = None,
+    analysis_route: bool = False,
 ) -> dict[str, Any]:
     runtime, _downstream, asset_store = build_test_runtime(
-        tmp_path, ocr=ocr, workspace_factory=workspace_factory
+        tmp_path, ocr=ocr, workspace_factory=workspace_factory, analysis_route=analysis_route
     )
     app = build_gateway_app(
         runtime=runtime,
@@ -125,6 +126,14 @@ def test_prepares_inline_png_with_evidence(tmp_path: Path) -> None:
         "input": len(text.encode()),
         "method": "utf8_bytes_upper_bound",
     }
+
+
+def test_selected_document_parse_profile_does_not_require_vision(tmp_path: Path) -> None:
+    result = call_prepare(tmp_path, v2_request(), analysis_route=True)
+    assert result["status"] == "PREPARED" and result["original_media_removed"] is True
+    assert [t["kind"] for t in result["transformations"]] == ["ocr"]
+    assert "ERROR 104" in result["sanitized_messages"][-1]["content"]
+    assert "red terminal" not in result["sanitized_messages"][-1]["content"]
 
 
 def test_keeps_original_text_and_earlier_messages(tmp_path: Path) -> None:

@@ -121,6 +121,7 @@ class PreRequestGate:
         self._acquirer = acquirer
         self._ocr_backend = ocr_backend
         self._vision_backend = vision_backend
+        self.analysis_profile: Literal["generic", "document"] | None = "generic"
         self._receipt_signer = receipt_signer
         self._sanitizer = sanitizer or sanitize_model_text
         self._workspace_factory = workspace_factory or TemporaryMediaWorkspace
@@ -243,6 +244,10 @@ class PreRequestGate:
         conversion_profile: Literal["generic", "error_screenshot", "document"],
         tenant_id: str,
     ) -> ConvertedContext:
+        if self.analysis_profile is None:
+            raise GateFailureError(
+                "conversion_failed", "No unambiguous analysis route is configured."
+            )
         if detect_media(content).media_count == 0:
             raise GateFailureError("media_required", "At least one media item is required.")
         converted_sections: list[str] = []
@@ -311,7 +316,7 @@ class PreRequestGate:
                         else f"Media {media_index}"
                     )
                     media_converted_sections.append(f"[{page_label} OCR]\n{ocr_text}")
-                    if conversion_profile == "generic":
+                    if conversion_profile == "generic" and self.analysis_profile == "generic":
                         vision_result = await self._vision_backend.describe(
                             data=page.data,
                             mime_type=page.mime_type,
