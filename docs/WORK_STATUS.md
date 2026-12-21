@@ -673,3 +673,9 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 배포 확인: Data/Control healthy, Gateway HTTPS 비인증 401, Control HTTPS 200, Data 모델 80초·NPM 해당 Proxy Host 115초, nginx -t 통과. Control 이미지/ID/시작시각 일치, U12 DB·NPM 수정 없음. 이전 `structured-candidate-7ad77c9/compose.u12-accounting.yaml`와 7ad77c9 Data 이미지 보존. 복귀 명령은 서버 배포 폴더에서 `docker compose -f compose.sinsan.yaml -f structured-candidate-7ad77c9/compose.u12-accounting.yaml up -d --no-deps media-bridge-data`이다.
 - 05:34 UTC Eoul 실제 재시험에서 도구 호출/결과 처리 두 턴 HTTP 200 통과 보고를 받았다. Data의 Upstage Chat Completions 200 두 건 및 NPM 공개 Gateway 200 두 건을 직접 대조했다. Eoul에서 정책 generation 242 발행과 두 모델 별칭 복구를 보고했다. 앞선 실제 기본 텍스트/SSE/양수 usage/terminal도 통과했다. 실제 추가 중복 호출은 하지 않았다.
 - 공급자 도구 호출 왕복과 SSE 호환 개선을 확인했다. 실제 최대 토큰 한도 및 Claude Desktop 모델 선택·실제 대화, U12 별도 정산 검증은 범위/담당별로 미확인이다.
+
+### 2026-12-21 — Claude Desktop 최종 실사용 인수 결과
+
+- Eoul-Gateway 담당 최종 인계: Eoul 자체 추론 라우팅의 403 오류 보정본 `ea011120`을 daon에 배포한 후 동일 Claude Desktop 검수 채팅의 `claude-mb-pro4`에서 정상 확인 문구 표시 및 응답 완료(PASS). Media Bridge 운영 버전은 기존 `9033e898`이다.
+- Eoul audit 331, request `bfbd397c-09da-48ae-ba1d-279bbdb7d42a`, 05:45:21 UTC, generation 242, 단일 completed attempt/settled, 공급자 측 측정 input 44,627 / output 43 tokens, Eoul 설정 단가 기준 추정 44,842µ$를 담당자로부터 전달받았다. 실제 공급자 청구액을 독립 대조한 결과는 아니다.
+- Eoul tool verifier 두 턴 성공(evidence `ac2ca7d9-93d4-46f3-bb06-7cb5eeb671e9`) 및 실제 stream verifier usage·stop/DONE 성공에 이어 Claude Desktop 실제 대화까지 검증했다. 해당 인수 결과로 앞선 Claude Desktop 실사용 미확인 상태를 해소한다. Bridge 별도 최대 토큰 실효 한도 및 U12 별도 회계 정산 검증은 여전히 미확인이다. 이번 후속 기록 작업에서 모델 호출·운영 변경은 수행하지 않았다.
