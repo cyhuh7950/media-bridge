@@ -40,7 +40,8 @@ async def invoke(client: httpx.AsyncClient, **payload: object) -> GatewayRespons
 
 
 @pytest.mark.asyncio
-async def test_tool_call_and_result_preserved() -> None:
+@pytest.mark.parametrize("provider_finish_reason", ["tool_calls", "stop"])
+async def test_tool_call_and_result_preserved(provider_finish_reason: str) -> None:
     requests = []
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -49,7 +50,8 @@ async def test_tool_call_and_result_preserved() -> None:
             "content": "done",
         }
         return httpx.Response(200, json={"choices": [{
-            "message": message, "finish_reason": "tool_calls" if len(requests) == 1 else "stop",
+            "message": message,
+            "finish_reason": provider_finish_reason if len(requests) == 1 else "stop",
         }], "usage": USAGE})
 
     messages = [{"role": "user", "content": "Look up the value."}]
@@ -118,13 +120,13 @@ async def test_native_sse_usage_and_terminal_preserved() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["truncated", "cancel", "tool"])
+@pytest.mark.parametrize("mode", ["truncated", "cancel", "tool", "tool_stop"])
 async def test_stream_error_cancel_and_tool_deltas(mode: str) -> None:
     class Stream(httpx.AsyncByteStream):
         closed = False
 
         async def __aiter__(self) -> AsyncIterator[bytes]:
-            if mode == "tool":
+            if mode in {"tool", "tool_stop"}:
                 deltas = [
                     {"tool_calls": [{"index": 0, "id": "call_1", "type": "function",
                                      "function": {"name": "lookup", "arguments": "{"}}]},
@@ -135,8 +137,10 @@ async def test_stream_error_cancel_and_tool_deltas(mode: str) -> None:
             for delta in deltas:
                 body = {"choices": [{"index": 0, "delta": delta, "finish_reason": None}]}
                 yield f"data: {json.dumps(body)}\n\n".encode()
-            if mode == "tool":
-                yield b'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n'
+            if mode in {"tool", "tool_stop"}:
+                reason = "stop" if mode == "tool_stop" else "tool_calls"
+                body = {"choices": [{"delta": {}, "finish_reason": reason}]}
+                yield f"data: {json.dumps(body)}\n\n".encode()
                 yield b"data: [DONE]\n\n"
 
         async def aclose(self) -> None:

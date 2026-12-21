@@ -659,3 +659,10 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - RED: 두 신규 사례 실패 재현. GREEN: 대상 80 PASS, 미디어/tool history 및 기존 tenant/followup 검증 24 PASS. 첫 전체 검증 후 기존 상태 기반 도구 선언 회귀 1건 수정, 최종 WSL Linux 격리 PostgreSQL 전체 722 PASS / 6 SKIP / 0 FAIL, Ruff 및 mypy 90개 소스 통과. 기존 SKIP은 설치형 E2E·원격 브라우저 4건 및 Linux PowerShell 부재 2건이다.
 - 공급자 Solar Pro4 공식 문서상 context 512K, 최대 출력 128K, 입력+출력 예약은 context 이내다. 출처 https://console.upstage.ai/docs/models/history 및 https://console.upstage.ai/api/chat. Bridge 실효 토큰 최대치는 미검증이며, 4 MiB 요청 JSON, 현재 TextPart 200,000자, 32개 content parts, 게이트 sanitized text 200,000자, 신규 Chat 응답 8 MiB, 운영 모델 80초/프록시 115초의 제한을 적용한다. 위 공급자 토큰 최대치를 Bridge 한도라고 보고하지 않는다.
 - 현재 상태: 로컬 코드 및 대역 검증 완료. 실제 운영 후보 및 실제 호출은 승인 확인 전 미수행이며, Claude Desktop 실제 도구 왕복 및 Eoul usage/정산 검증은 미검증이다.
+
+### 2026-12-21 — 구조화 Chat 운영 적용 및 실제 Solar 종료값 보완
+
+- PR #22에서 검증 후보 `e98b5e8`을 `7ad77c9b0253541806e667538bd14d61a7cae6dd`로 main 병합했다. 동일 소스로 sinsan-server Data 이미지 `media-bridge-data:0.1.0-sinsan-7ad77c9`(sha256:25b3793143bf2627ab2c84661d098260eee911c6cffe0b230b1187dabd603e43)를 빌드했다. 승인 범위 내 Data만 교체 후 healthy, Control 기존 ID/시각·이미지 유지, Gateway 비인증 401/Control 200, 80초 및 NPM 115초, nginx -t, live parser smoke PASS 확인. 기존 U12 및 복귀용 `u12-candidate-2c6694d/compose.u12-accounting.yaml` 및 이미지 보존.
+- Eoul 담당 실제 검증에서 텍스트 200, SSE·양수 usage·terminal 200 확인. tool verifier는 upstream HTTP200에도 Bridge 502 `downstream_invalid_response`로 실패하여 두 번째 tool result 요청이 전달되지 않았다. NPM/Bridge 기존 로그에서 upstream 3건 모두 200 확인. 운영 snapshot의 실제 모델은 `solar-pro4`, 추론 설정 provider_default/None.
+- 신산님 승인 하에 실제 합성 forced tool 진단 1회 수행(초기 자격 조회 오류는 호출 0건). HTTP200, finish_reason=stop, content=null, tool_calls=list, id/type/function.name/arguments의 문자열 계약 확인, prompt/completion/total 228/10/238. 실제 Solar의 stop+tool_calls 조합을 Bridge가 오류로 분류하는 원인 확인. 입력·응답 본문 및 키 미기록.
+- 모의 stop 응답의 JSON/SSE 2개 실패를 재현하고 구조화된 함수 호출이 있으면 정상 tool_calls 종료로 변환하도록 보완했다. 기존 length·실패·취소 계약 유지. 대상 회귀 82 PASS, Linux 전체 724 PASS/6 SKIP/0 FAIL, Ruff/mypy 90개 통과. Eoul 담당과 중복 호출을 방지하며 배포 후 실제 왕복을 재시험한다.
