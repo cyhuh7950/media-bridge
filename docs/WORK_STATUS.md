@@ -666,3 +666,10 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - Eoul 담당 실제 검증에서 텍스트 200, SSE·양수 usage·terminal 200 확인. tool verifier는 upstream HTTP200에도 Bridge 502 `downstream_invalid_response`로 실패하여 두 번째 tool result 요청이 전달되지 않았다. NPM/Bridge 기존 로그에서 upstream 3건 모두 200 확인. 운영 snapshot의 실제 모델은 `solar-pro4`, 추론 설정 provider_default/None.
 - 신산님 승인 하에 실제 합성 forced tool 진단 1회 수행(초기 자격 조회 오류는 호출 0건). HTTP200, finish_reason=stop, content=null, tool_calls=list, id/type/function.name/arguments의 문자열 계약 확인, prompt/completion/total 228/10/238. 실제 Solar의 stop+tool_calls 조합을 Bridge가 오류로 분류하는 원인 확인. 입력·응답 본문 및 키 미기록.
 - 모의 stop 응답의 JSON/SSE 2개 실패를 재현하고 구조화된 함수 호출이 있으면 정상 tool_calls 종료로 변환하도록 보완했다. 기존 length·실패·취소 계약 유지. 대상 회귀 82 PASS, Linux 전체 724 PASS/6 SKIP/0 FAIL, Ruff/mypy 90개 통과. Eoul 담당과 중복 호출을 방지하며 배포 후 실제 왕복을 재시험한다.
+
+### 2026-12-21 — Solar 도구 왕복 운영 검증 완료
+
+- PR #23으로 검증 후보 `179d2d4`를 main `9033e898952d6708dde5227229cee69e16a0ffa9`에 병합했다. 운영 Data `media-bridge-data:0.1.0-sinsan-9033e89`, image ID `sha256:b71b3e44667ee8951a48739f8de11f948157c7b63c9e717c52040d47492c585c`, revision 일치 및 이미지 smoke PASS. Compose 렌더링에서 Data 이미지 한 항목만 변경했다.
+- 배포 확인: Data/Control healthy, Gateway HTTPS 비인증 401, Control HTTPS 200, Data 모델 80초·NPM 해당 Proxy Host 115초, nginx -t 통과. Control 이미지/ID/시작시각 일치, U12 DB·NPM 수정 없음. 이전 `structured-candidate-7ad77c9/compose.u12-accounting.yaml`와 7ad77c9 Data 이미지 보존. 복귀 명령은 서버 배포 폴더에서 `docker compose -f compose.sinsan.yaml -f structured-candidate-7ad77c9/compose.u12-accounting.yaml up -d --no-deps media-bridge-data`이다.
+- 05:34 UTC Eoul 실제 재시험에서 도구 호출/결과 처리 두 턴 HTTP 200 통과 보고를 받았다. Data의 Upstage Chat Completions 200 두 건 및 NPM 공개 Gateway 200 두 건을 직접 대조했다. Eoul에서 정책 generation 242 발행과 두 모델 별칭 복구를 보고했다. 앞선 실제 기본 텍스트/SSE/양수 usage/terminal도 통과했다. 실제 추가 중복 호출은 하지 않았다.
+- 공급자 도구 호출 왕복과 SSE 호환 개선을 확인했다. 실제 최대 토큰 한도 및 Claude Desktop 모델 선택·실제 대화, U12 별도 정산 검증은 범위/담당별로 미확인이다.
