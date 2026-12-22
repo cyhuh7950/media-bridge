@@ -845,3 +845,13 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 미검증: 실제 OpenAI 호출, 설명 품질과 시간, 실제 비용, 글자 없는 사진에 대한 Upstage의 실제 응답.
 - 배포 뒤 켜는 순서: openai-vision 공급자와 키 등록(키는 신산님이 관리 화면에서 입력), 단가 등록, 경로에 추가, 처리 지역 표시 KR을 Eoul과 함께 정리, 실제 사진 확인. 공급자와 경로를 등록하기 전에는 코드를 배포해도 이미지가 OpenAI로 가지 않는다.
 - 검증 근거: 추가 직전 WORK_STATUS 163675 bytes, SHA256 480AD549072AD26336EBAC4B8D21973D67375416B5B6201381DE312A961CD08F. 상세는 docs/superpowers/specs/2026-12-22-photo-audio-conversion-proposal.md §10.
+
+### 2026-12-22 — 사진 설명 코드 배포, 공급자 등록 전
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인으로 PR #43을 main 8dbbfb9로 병합하고 Control과 Data를 교체했다(확인 11:00:38Z). 운영에 사진 설명 공급자가 없어 이미지는 아직 OpenAI로 가지 않는다. 다음은 신산님의 openai-vision 공급자·키 등록이며, Eoul 4단계 시험 binding이 오면 그 대조가 우선이다.
+- 배포: 이미지 0.1.0-sinsan-8dbbfb9(Control 5a7203665368, Data 48a2bcfeb588). Compose 차이는 두 image 항목뿐이다. schema 0021, 예산·단가 해시, 정산 건수, 공급자 수 전후 동일. 두 서비스 healthy, 화면 200, 비인증 401, 최근 오류 로그 0.
+- 이미지 안 확인(네트워크 차단): 4000x3000 사진이 2048x1536으로 줄고 store=false, reasoning_effort=none이 들어간다. v2 schema_digest 65c14b1d…는 바뀌지 않았다.
+- 복귀: compose.sinsan.yaml과 control-405-0f93870/compose.u12-accounting.yaml로 두 서비스를 기동한다. 현재 overlay는 photo-description-8dbbfb9/compose.u12-accounting.yaml이다.
+- 미검증: 배포 후 실제 변환 요청, 실제 OpenAI 호출과 품질·시간·비용.
+- 다음 순서: 공급자·키 등록(신산님), 단가와 경로 설정안 승인·적용, 처리 지역 표시 KR을 Eoul과 함께 정리, 실제 사진 확인. 경로 적용 뒤에는 Eoul 견적이 이미지마다 [OCR, VISION] 두 단계가 되므로 적용 시점을 Eoul과 맞춘다.
+- 검증 근거: 추가 직전 WORK_STATUS 165659 bytes, SHA256 CBD36061D11C1981029FB21355A7DE0A507AF1157446FD54860D2FBA29E7110D.
