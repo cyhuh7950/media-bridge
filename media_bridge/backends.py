@@ -72,7 +72,8 @@ def _provider_evidence(
 
 
 _VISION_MAX_SIDE = 2048
-_VISION_MAX_BYTES = 8 * 1024 * 1024
+# Base64 adds a third, and Anthropic accepts at most 10 MB encoded.
+_VISION_MAX_BYTES = 7 * 1024 * 1024
 _OCR_METRICS = {"pages": "pages"}
 _VISION_METRICS = {"prompt_tokens": "input_tokens", "completion_tokens": "output_tokens"}
 vision_output_limit: ContextVar[int | None] = ContextVar("vision_output_limit", default=None)
@@ -232,6 +233,21 @@ def _chat_content(payload: object) -> str | None:
     return stripped or None
 
 
+def anthropic_text(payload: object) -> str | None:
+    if not isinstance(payload, dict) or not isinstance(payload.get("content"), list):
+        return None
+    texts = [
+        block["text"].strip()
+        for block in payload["content"]
+        if isinstance(block, dict)
+        and block.get("type") == "text"
+        and isinstance(block.get("text"), str)
+        and block["text"].strip()
+    ]
+    result = "\n".join(texts)
+    return result or None
+
+
 class UpstageOcrBackend:
     """OCR adapter; Solar is not involved in this conversion stage."""
 
@@ -334,6 +350,8 @@ class UpstageOcrBackend:
 class OpenAICompatibleVisionBackend:
     """Vision-description adapter using an OpenAI-compatible chat endpoint."""
 
+    _metrics = _VISION_METRICS
+
     def __init__(
         self,
         *,
@@ -371,21 +389,51 @@ class OpenAICompatibleVisionBackend:
             return VisionResult(BackendStatus.FAILURE, error_code="configuration")
         data, mime_type = await asyncio.to_thread(_reduced_image, data, mime_type)
         encoded = base64.b64encode(data).decode("ascii")
+        prompt = (
+            "Describe visible information for a text-only model. "
+            f"Use the {profile} profile and do not reproduce binary data. "
+            "Text is extracted separately, so focus on the scene, objects, "
+            "layout and charts, in at most 200 words."
+        )
+        try:
+            response = await self._client.post(
+                self._endpoint,
+                headers=self._headers(secret),
+                json=self._payload(prompt, mime_type, encoded, vision_output_limit.get()),
+            )
+        except httpx.TimeoutException:
+            return VisionResult(BackendStatus.FAILURE, error_code="timeout",
+                                evidence=_provider_evidence(None, None, self._metrics))
+        except httpx.RequestError:
+            return VisionResult(BackendStatus.FAILURE, error_code="transport",
+                                evidence=_provider_evidence(None, None, self._metrics))
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        evidence = _provider_evidence(response, body, self._metrics)
+        if response.status_code >= 400:
+            return VisionResult(
+                BackendStatus.FAILURE, error_code=_failure_code(response, body), evidence=evidence
+            )
+        description, error_code = self._description(body)
+        if description is None:
+            return VisionResult(BackendStatus.FAILURE, error_code=error_code, evidence=evidence)
+        return VisionResult(BackendStatus.SUCCESS, description=description, evidence=evidence)
+
+    def _headers(self, secret: str) -> dict[str, str]:
+        return {"Authorization": f"Bearer {secret}"}
+
+    def _payload(
+        self, prompt: str, mime_type: str, encoded: str, limit: int | None
+    ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": self._model,
             "messages": [
                 {
                     "role": "user",
                     "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "Describe visible information for a text-only model. "
-                                f"Use the {profile} profile and do not reproduce binary data. "
-                                "Text is extracted separately, so focus on the scene, objects, "
-                                "layout and charts, in at most 200 words."
-                            ),
-                        },
+                        {"type": "text", "text": prompt},
                         {
                             "type": "image_url",
                             "image_url": {
@@ -403,36 +451,55 @@ class OpenAICompatibleVisionBackend:
             if self._model.startswith("gpt-6-luna"):
                 # Reasoning is on by default and would use up the output limit.
                 payload["reasoning_effort"] = "none"
-        limit = vision_output_limit.get()
         if limit is not None:
             payload["max_completion_tokens"] = limit
-        try:
-            response = await self._client.post(
-                self._endpoint,
-                headers={"Authorization": f"Bearer {secret}"},
-                json=payload,
-            )
-        except httpx.TimeoutException:
-            return VisionResult(BackendStatus.FAILURE, error_code="timeout",
-                                evidence=_provider_evidence(None, None, _VISION_METRICS))
-        except httpx.RequestError:
-            return VisionResult(BackendStatus.FAILURE, error_code="transport",
-                                evidence=_provider_evidence(None, None, _VISION_METRICS))
-        try:
-            body = response.json()
-        except ValueError:
-            body = None
-        evidence = _provider_evidence(response, body, _VISION_METRICS)
-        if response.status_code >= 400:
-            return VisionResult(
-                BackendStatus.FAILURE, error_code=_failure_code(response, body), evidence=evidence
-            )
-        description = _chat_content(body)
-        if description is None:
-            return VisionResult(
-                BackendStatus.FAILURE, error_code="invalid_response", evidence=evidence
-            )
-        return VisionResult(BackendStatus.SUCCESS, description=description, evidence=evidence)
+        return payload
+
+    def _description(self, body: object) -> tuple[str | None, str]:
+        return _chat_content(body), "invalid_response"
+
+
+class AnthropicVisionBackend(OpenAICompatibleVisionBackend):
+    """Vision-description adapter using the Anthropic Messages API."""
+
+    _metrics = {"input_tokens": "input_tokens", "output_tokens": "output_tokens"}
+
+    def _headers(self, secret: str) -> dict[str, str]:
+        return {"x-api-key": secret, "anthropic-version": "2023-06-01"}
+
+    def _payload(
+        self, prompt: str, mime_type: str, encoded: str, limit: int | None
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "model": self._model,
+            "max_tokens": limit or 1024,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": mime_type,
+                                "data": encoded,
+                            },
+                        },
+                        {"type": "text", "text": prompt},
+                    ],
+                }
+            ],
+        }
+        # Thinking is on by default and would use up the output limit.
+        # Several other models reject the option.
+        if self._model == "claude-haiku-5-5":
+            payload["thinking"] = {"type": "disabled"}
+        return payload
+
+    def _description(self, body: object) -> tuple[str | None, str]:
+        if isinstance(body, dict) and body.get("stop_reason") == "refusal":
+            return None, "refusal"
+        return anthropic_text(body), "invalid_response"
 
 
 async def post_model(

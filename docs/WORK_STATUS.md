@@ -855,3 +855,13 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 미검증: 배포 후 실제 변환 요청, 실제 OpenAI 호출과 품질·시간·비용.
 - 다음 순서: 공급자·키 등록(신산님), 단가와 경로 설정안 승인·적용, 처리 지역 표시 KR을 Eoul과 함께 정리, 실제 사진 확인. 경로 적용 뒤에는 Eoul 견적이 이미지마다 [OCR, VISION] 두 단계가 되므로 적용 시점을 Eoul과 맞춘다.
 - 검증 근거: 추가 직전 WORK_STATUS 165659 bytes, SHA256 CBD36061D11C1981029FB21355A7DE0A507AF1157446FD54860D2FBA29E7110D.
+
+### 2026-12-22 — 사진 설명 공급자를 Anthropic으로 변경, 배포 전
+
+- 재개 요약: 담당 어울(Claude Code). 신산님이 관리 화면의 사진 설명 공급자를 anthropic-vision으로 바꿔, Gateway가 Anthropic Messages API로 사진을 설명하도록 구현했다. branch claude/anthropic-vision에 커밋 전 상태이며 병합·배포는 승인 대기다. Eoul 4단계 시험 binding이 오면 그 대조가 우선이다.
+- 운영 등록 확인(읽기 전용): anthropic-vision이 키와 함께 저장돼 있으나 모델이 종료된 claude-3-5-sonnet이다. 배포 전에 claude-haiku-5-5로 바꿔야 한다. 변환 경로는 글자 읽기만 연결된 상태 그대로다.
+- 구현: Anthropic 요청·사용량·거절 처리, 카탈로그 기본 모델 변경, 이미지 축소 기준 7 MiB, 시작 때 연결한 공급자와 경로가 다르면 이미지를 보내지 않는 확인, 공급자의 회사나 주소가 바뀌면 재시작 전까지 키를 보내지 않는 확인. DB 구조와 외부 계약은 변경하지 않았다.
+- 검증: 구현 전에는 새 시험 파일이 해당 기능이 없어 불러오기부터 실패했다. 전체 798 PASS/6 SKIP, Ruff PASS, mypy 91 PASS.
+- 미검증: 실제 Anthropic 호출, 키의 유효성과 잔액, 설명 품질·시간·비용.
+- 다음 순서: 모델 변경(신산님), 병합·배포 승인, 단가와 경로 설정안 승인·적용, 처리 지역 표시 KR을 Eoul과 함께 정리, 실제 사진 확인.
+- 검증 근거: 추가 직전 WORK_STATUS 167310 bytes, SHA256 F55CEB7E32D111C77103E208EF8EE5B5834AB75D50A8E8FAC8324BE9203BCA9A. 상세는 docs/superpowers/specs/2026-12-22-photo-audio-conversion-proposal.md §11.

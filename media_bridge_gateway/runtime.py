@@ -103,7 +103,9 @@ class GenerationFactory(Protocol):
     def build(self, snapshot: SignedSnapshot) -> GatewayGeneration: ...
 
 
-def _snapshot_analysis_profile(snapshot: SignedSnapshot) -> Literal["generic", "document"] | None:
+def _snapshot_analysis_profile(
+    snapshot: SignedSnapshot, vision_catalog_id: str | None = "openai-vision"
+) -> Literal["generic", "document"] | None:
     # Legacy installation snapshots without routing data used the combined profile.
     if "routing_profiles" not in snapshot.body:
         return "generic"
@@ -133,7 +135,8 @@ def _snapshot_analysis_profile(snapshot: SignedSnapshot) -> Literal["generic", "
     # analysis plan is required; do not select an arbitrary enabled routing profile.
     if plans == {frozenset({"upstage-document-parse"})}:
         return "document"
-    if plans == {frozenset({"upstage-document-parse", "openai-vision"})}:
+    # Only the provider this process was built with may receive the images.
+    if plans == {frozenset({"upstage-document-parse", vision_catalog_id})}:
         return "generic"
     return None
 
@@ -152,7 +155,9 @@ class GatewayTransactionFactory:
         analysis_backends_factory: (
             Callable[[SignedSnapshot], dict[str, AnalysisBackend]] | None
         ) = None,
+        vision_catalog_id: str | None = "openai-vision",
     ) -> None:
+        self._vision_catalog_id = vision_catalog_id
         self._gate_factory = gate_factory
         self._downstream_factory = downstream_factory
         self._receipt_signer = receipt_signer
@@ -162,7 +167,7 @@ class GatewayTransactionFactory:
 
     def build(self, snapshot: SignedSnapshot) -> GatewayGeneration:
         gate = self._gate_factory(snapshot)
-        gate.analysis_profile = _snapshot_analysis_profile(snapshot)
+        gate.analysis_profile = _snapshot_analysis_profile(snapshot, self._vision_catalog_id)
         downstream = self._downstream_factory(snapshot)
         credential_verifier = SnapshotCredentialVerifier(
             snapshot=snapshot,

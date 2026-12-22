@@ -21,6 +21,7 @@ def test_analysis_catalog_contains_real_media_analysis_contracts() -> None:
     assert entries[0].protocol == "upstage-document-digitization"
     assert entries[0].capabilities == ("ocr", "pdf")
     assert entries[1].default_model_id == "gpt-6-luna"
+    assert entries[2].default_model_id == "claude-haiku-5-5"
 
 
 def test_non_vision_catalog_contains_supported_text_targets_but_no_router() -> None:

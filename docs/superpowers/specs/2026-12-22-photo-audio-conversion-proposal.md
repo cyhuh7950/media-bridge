@@ -1,6 +1,6 @@
 # 글자 없는 사진·음성 변환 제안서
 
-작성 2026-12-22, 담당 어울(Claude Code). 상태: **사진 설명은 2026-12-22 신산님이 이미지의 해외 업체(OpenAI) 전송을 허용해 '가' 방식으로 구현·배포, 공급자 등록 전(§10). 음성은 보류.** §1~§9는 결정 전에 쓴 제안 원문이다. 가격은 같은 날 각 회사 공식 페이지에서 읽었고 세금은 별도다. 모델의 실제 품질과 속도는 시험하지 않았다.
+작성 2026-12-22, 담당 어울(Claude Code). 상태: **사진 설명은 2026-12-22 신산님이 이미지의 해외 업체(OpenAI) 전송을 허용해 '가' 방식으로 구현·배포, 공급자 등록 전(§10). 이후 신산님이 공급자를 Anthropic으로 바꿔 연결 코드를 추가했다(§11). 음성은 보류.** §1~§9는 결정 전에 쓴 제안 원문이다. 가격은 같은 날 각 회사 공식 페이지에서 읽었고 세금은 별도다. 모델의 실제 품질과 속도는 시험하지 않았다.
 
 ## 1. 권장안
 
@@ -118,3 +118,13 @@ DB 구조 변경은 예상하지 않는다.
 - OpenAI 요청에는 `store: false`를 넣고, `gpt-6-luna`에는 추론을 끄는 설정(`reasoning_effort: none`)을 넣는다. 추론은 기본으로 켜져 있고 출력 한도를 함께 쓰기 때문이다.
 - OpenAI 공식 문서 기준: API 자료는 별도로 동의하지 않는 한 학습에 쓰지 않는다. 다만 악용 감시 기록은 기본으로 최대 30일 보관된다. 한국은 저장 지역으로만 제공되고(별도 신청, 이미지는 추가 승인) 처리 지역으로는 제공되지 않는다. 출처: [자료 처리](https://developers.openai.com/api/docs/guides/your-data), [자료 지역](https://developers.openai.com/api/docs/guides/data-residency), [추론](https://developers.openai.com/api/docs/guides/reasoning).
 - 코드는 2026-12-22 운영에 배포했다(main 8dbbfb9). 남은 일: OpenAI 키를 넣은 `openai-vision` 공급자 등록, 단가 등록, 경로에 사진 설명 추가, 처리 지역 표시(`KR`)를 Eoul과 함께 정리, 실제 사진으로 품질·시간·정산 확인.
+
+## 11. Anthropic으로 변경 (2026-12-22)
+
+- 신산님이 관리 화면에서 사진 설명 공급자를 `openai-vision`에서 `anthropic-vision`으로 바꿨다. 모델은 `claude-haiku-5-5`를 쓴다. 카탈로그 기본값이던 `claude-3-5-sonnet`은 2025-10-28에 종료된 모델이라 새 기본값으로 바꿨다.
+- 비용 예상: 2048×1536으로 줄인 사진은 최대 4,784토큰, 설명 500토큰을 가정하면 1,000장에 약 0.7달러다(입력 0.10, 출력 0.50달러/100만 토큰, 10만 토큰 이하 요청 기준). 글자 읽기 비용은 별도다.
+- 요청: 추론을 끈다(`thinking: disabled`). 기본으로 켜져 있고 출력 한도를 함께 쓰기 때문이다. Anthropic이 안전 정책으로 답을 거절하면(`stop_reason: refusal`) 실패로 처리한다.
+- 이미지 축소 기준을 8 MiB에서 7 MiB로 낮췄다. Anthropic은 base64로 바꾼 크기 10MB까지만 받는다.
+- 안전장치: Gateway가 시작할 때 연결한 공급자와 변환 경로의 공급자가 같을 때만 이미지를 보낸다. 실행 중에 공급자의 회사나 주소가 바뀌면 재시작 전까지 키를 보내지 않는다. 두 공급자를 모두 켜 두면 OpenAI를 먼저 고르고, 경로가 Anthropic이면 변환을 막는다. 하나만 켜 둔다.
+- 자료 처리(공식 문서): 올린 이미지를 학습에 쓰지 않는다. 기본 보관 기간은 30일이다. 처리 지역은 전 세계 또는 미국만 고를 수 있고 저장 지역은 미국뿐이며, 한국은 없다. 출처: [이미지](https://platform.claude.com/docs/en/build-with-claude/vision), [처리 지역](https://platform.claude.com/docs/en/manage-claude/data-residency), [보관 기간](https://platform.claude.com/docs/en/manage-claude/cmek-data-retention), [모델과 가격](https://platform.claude.com/docs/en/models/haiku-5-5/overview).
+- 남은 일: 관리 화면의 모델을 `claude-haiku-5-5`로 변경, 배포, 단가와 경로 적용, 처리 지역 표시를 Eoul과 정리, 실제 사진 확인.
