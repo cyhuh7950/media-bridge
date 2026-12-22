@@ -17,7 +17,13 @@ from media_bridge.acquisition import (
     MediaLimits,
 )
 from media_bridge.assets import AssetAccessError, AssetStore
-from media_bridge.contracts import Base64Source, LocalPathSource, MediaPart, UrlSource
+from media_bridge.contracts import (
+    MAX_MEDIA_BASE64_CHARS,
+    Base64Source,
+    LocalPathSource,
+    MediaPart,
+    UrlSource,
+)
 
 
 def _png(width: int = 2, height: int = 2) -> bytes:
@@ -69,7 +75,7 @@ async def test_base64_is_strict_and_bounded(tmp_path: Path) -> None:
 
 def test_contract_rejects_base64_larger_than_public_limit() -> None:
     with pytest.raises(ValidationError):
-        Base64Source(data="A" * 2_796_205)
+        Base64Source(data="A" * (MAX_MEDIA_BASE64_CHARS + 1))
 
 
 def test_abandoned_asset_expires_and_is_deleted(tmp_path: Path) -> None:

@@ -11,6 +11,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from media_bridge.contracts import MAX_MEDIA_BYTES
+
 
 class AssetAccessError(RuntimeError):
     """Raised for missing, unauthorized, already-consumed, or undeletable assets."""
@@ -47,7 +49,7 @@ class AssetStore:
         self,
         root: Path,
         *,
-        max_bytes: int = 2 * 1024 * 1024,
+        max_bytes: int = MAX_MEDIA_BYTES,
         ttl_seconds: int = 300,
         clock: Callable[[], float] = time.time,
     ) -> None:

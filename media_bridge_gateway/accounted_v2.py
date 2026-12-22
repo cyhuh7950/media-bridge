@@ -49,21 +49,27 @@ def _now_ms() -> int:
 
 
 def request_binding(request: InteropV2Request) -> AccountingBinding:
-    if request.mode != "eoul" or len(request.assets) != 1:
-        raise ValueError("accounted conversion requires one Eoul image")
-    asset = request.assets[0]
-    if not asset.inline_base64 or not asset.digest or asset.media_type_hint != "image":
-        raise ValueError("accounted image requires a verified inline digest")
-    data = base64.b64decode(asset.inline_base64, validate=True)
-    digest = hashlib.sha256(data).hexdigest()
-    if asset.digest != "sha256:" + digest:
-        raise ValueError("accounted asset digest mismatch")
+    if request.mode != "eoul" or not request.assets:
+        raise ValueError("accounted conversion requires Eoul images")
+    digests: list[str] = []
+    asset_bytes = 0
+    for asset in request.assets:
+        if not asset.inline_base64 or not asset.digest or asset.media_type_hint != "image":
+            raise ValueError("accounted image requires a verified inline digest")
+        data = base64.b64decode(asset.inline_base64, validate=True)
+        digest = hashlib.sha256(data).hexdigest()
+        if asset.digest != "sha256:" + digest:
+            raise ValueError("accounted asset digest mismatch")
+        digests.append(digest)
+        asset_bytes += len(data)
+    several = len(digests) > 1
     return AccountingBinding(
         request_digest=hashlib.sha256(request.request_id.encode()).hexdigest(),
         trace_digest=hashlib.sha256(request.trace_id.encode()).hexdigest(),
         idempotency_digest=hashlib.sha256(request.idempotency_key.encode()).hexdigest(),
-        asset_digest=digest,
-        asset_bytes=len(data),
+        asset_digest=accounting_digest(digests) if several else digests[0],
+        asset_bytes=asset_bytes,
+        asset_count=len(digests) if several else None,
         target_digest=accounting_digest(
             {
                 "model_id": request.target.model_id,
@@ -128,6 +134,7 @@ class AccountedV2Service:
             for stage, provider, model in self._price_providers(analysis_profile):
                 rates = current_rates(session, provider, model, now)
                 stages.append(price_stage(rates, stage, provider, model))
+            stages *= binding.asset_count or 1
             cap = sum(stage["reserved_micros"] for stage in stages)
             if budget is not None and exceeds_limit(budget, cap):
                 raise ValueError("accounting budget exceeded")
@@ -192,6 +199,7 @@ class AccountedV2Service:
             for stage, provider, model in self._price_providers(analysis_profile):
                 rates = current_rates(session, provider, model, now)
                 current_stages.append(price_stage(rates, stage, provider, model))
+            current_stages *= quote.binding.asset_count or 1
             if current_stages != quote.price_stages:
                 raise ValueError("quoted price or analysis route no longer valid")
             claim_id = uuid4()

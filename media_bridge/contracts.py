@@ -4,6 +4,12 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+# One conversion holds an image in memory a few times over; these bound that, and stay
+# below the 50 MiB request limit of common reverse proxies.
+MAX_MEDIA_BYTES = 32 * 1024 * 1024
+MAX_MEDIA_BASE64_CHARS = 4 * ((MAX_MEDIA_BYTES + 2) // 3)
+MAX_REQUEST_BYTES = 48 * 1024 * 1024
+
 
 class StrictModel(BaseModel):
     """Base model that rejects unreviewed input fields."""
@@ -13,7 +19,7 @@ class StrictModel(BaseModel):
 
 class Base64Source(StrictModel):
     kind: Literal["base64"] = "base64"
-    data: Annotated[str, StringConstraints(max_length=2_796_204)]
+    data: Annotated[str, StringConstraints(max_length=MAX_MEDIA_BASE64_CHARS)]
 
 
 class AssetSource(StrictModel):

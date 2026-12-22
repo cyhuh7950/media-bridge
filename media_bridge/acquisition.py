@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import inspect
@@ -19,6 +20,7 @@ from pypdf import PdfReader
 
 from media_bridge.assets import AssetStore
 from media_bridge.contracts import (
+    MAX_MEDIA_BYTES,
     AssetSource,
     Base64Source,
     LocalPathSource,
@@ -33,9 +35,9 @@ class AcquisitionError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class MediaLimits:
-    max_bytes: int = 2 * 1024 * 1024
-    max_pixels: int = 25_000_000
-    max_dimension: int = 16_384
+    max_bytes: int = MAX_MEDIA_BYTES
+    max_pixels: int = 100_000_000
+    max_dimension: int = 65_535
     max_pdf_pages: int = 20
 
 
@@ -138,6 +140,8 @@ class MediaAcquirer:
 
         if detected_type == "image":
             self._validate_image(data)
+            if detected_mime == "image/gif":
+                data, detected_mime = await asyncio.to_thread(self._first_frame_png, data)
         else:
             self._validate_pdf(data)
         return AcquiredMedia(
@@ -238,6 +242,8 @@ class MediaAcquirer:
             return "image", "image/jpeg"
         if len(data) >= 12 and data.startswith(b"RIFF") and data[8:12] == b"WEBP":
             return "image", "image/webp"
+        if data.startswith((b"GIF87a", b"GIF89a")):
+            return "image", "image/gif"
         if data.startswith(b"%PDF-"):
             return "pdf", "application/pdf"
         raise AcquisitionError("unsupported or unrecognized media content")
@@ -253,6 +259,17 @@ class MediaAcquirer:
                 image.verify()
         except (UnidentifiedImageError, OSError, ValueError) as error:
             raise AcquisitionError("image content is malformed") from error
+
+    @staticmethod
+    def _first_frame_png(data: bytes) -> tuple[bytes, str]:
+        """Conversion providers do not read GIF."""
+        output = BytesIO()
+        try:
+            with Image.open(BytesIO(data)) as image:
+                image.convert("RGBA").save(output, format="PNG")
+        except (OSError, ValueError) as error:
+            raise AcquisitionError("image content is malformed") from error
+        return output.getvalue(), "image/png"
 
     def _validate_pdf(self, data: bytes) -> None:
         try:

@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from pydantic import ValidationError
 
 from media_bridge.contracts import (
+    MAX_MEDIA_BYTES,
     AssetSource,
     Base64Source,
     MediaPart,
@@ -21,9 +22,8 @@ from media_bridge.contracts import (
 )
 from media_bridge.responses_state import ResponsesStateRecord
 
-_IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp"}
+_IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 _PDF_MIME = "application/pdf"
-_MAX_MEDIA_BYTES = 2 * 1024 * 1024
 
 
 class ResponsesNormalizationError(ValueError):
@@ -77,7 +77,7 @@ def _decode_data_uri(value: str, *, allowed_mimes: set[str]) -> tuple[str, str]:
         decoded = base64.b64decode(encoded, validate=True)
     except (binascii.Error, ValueError):
         _raise("invalid_request", "Media data is not valid base64.")
-    if not decoded or len(decoded) > _MAX_MEDIA_BYTES:
+    if not decoded or len(decoded) > MAX_MEDIA_BYTES:
         _raise("invalid_request", "Media data is empty or oversized.")
     return mime_type, encoded
 

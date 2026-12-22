@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, StringConstraints, model_validator
 
-from media_bridge.contracts import StrictModel
+from media_bridge.contracts import MAX_MEDIA_BASE64_CHARS, StrictModel
 
 Digest = Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")]
 OpaqueId = Annotated[str, StringConstraints(min_length=1, max_length=256)]
@@ -43,7 +43,9 @@ class AssetReference(StrictModel):
     signed_url: Annotated[
         str, StringConstraints(pattern=r"^https://", max_length=2_048)
     ] | None = None
-    inline_base64: Annotated[str, StringConstraints(max_length=2_796_204)] | None = None
+    inline_base64: Annotated[
+        str, StringConstraints(max_length=MAX_MEDIA_BASE64_CHARS)
+    ] | None = None
     media_type_hint: Literal["image", "pdf", "document", "audio", "video", "unknown"] = "unknown"
     digest: Digest | None = None
     expires_at: datetime | None = None
@@ -168,9 +170,9 @@ class InteropV2Result(StrictModel):
     error: V2Error | None = None
     asset_digests: list[Digest] = Field(default_factory=list, max_length=64)
     media_types: list[OpaqueId] = Field(default_factory=list, max_length=64)
-    transformations: list[TransformationEvidence] = Field(default_factory=list, max_length=64)
+    transformations: list[TransformationEvidence] = Field(default_factory=list, max_length=128)
     backend: BackendEvidence | None = None
-    provenance: list[ProvenanceEvidence] = Field(default_factory=list, max_length=64)
+    provenance: list[ProvenanceEvidence] = Field(default_factory=list, max_length=128)
     confidence: ConfidenceEvidence | None = None
     warnings: list[OpaqueId] = Field(default_factory=list, max_length=64)
     information_loss: InformationLossEvidence | None = None
