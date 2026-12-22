@@ -8,7 +8,7 @@ from typing import Annotated, Any, Final, Literal
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
-from pydantic import ConfigDict, Field, StringConstraints
+from pydantic import ConfigDict, Field, StringConstraints, model_validator
 
 from media_bridge.config_snapshot import canonical_json
 from media_bridge.contracts import StrictModel
@@ -83,6 +83,31 @@ class AccountingReceipt(StrictModel):
     attempts: list[dict[str, Any]]
     issued_at_ms: Amount
     expires_at_ms: Amount
+
+
+class AccountingCorrection(StrictModel):
+    version: Literal["media-bridge-accounting/v1"] = ACCOUNTING_VERSION
+    kind: Literal["correction"] = "correction"
+    issuer: Literal["media-bridge"] = "media-bridge"
+    correction_id: Identifier
+    receipt_id: Identifier
+    receipt_digest: Digest
+    tenant_id: Identifier
+    request_digest: Digest
+    allocation_id: Identifier
+    attempt_id: Identifier
+    stage: Literal["VISION"] = "VISION"
+    reason: Literal["user_confirmed_zero_charge"] = "user_confirmed_zero_charge"
+    previous_retained_micros: Annotated[int, Field(strict=True, gt=0, le=2**53 - 1)]
+    released_micros: Annotated[int, Field(strict=True, gt=0, le=2**53 - 1)]
+    provider_billed_micros: Literal[0] = 0
+    issued_at_ms: Amount
+
+    @model_validator(mode="after")
+    def validate_release(self) -> AccountingCorrection:
+        if self.released_micros != self.previous_retained_micros:
+            raise ValueError("correction must release the whole approved HOLD")
+        return self
 
 
 class SignedAccountingEnvelope(StrictModel):

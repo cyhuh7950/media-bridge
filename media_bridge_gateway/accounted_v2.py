@@ -27,6 +27,7 @@ from media_bridge.contracts_v2 import InteropV2Request, InteropV2Result, provide
 from media_bridge_control.db import Database
 from media_bridge_control.models import (
     BridgeAccountedRequest,
+    BridgeAccountingCorrection,
     BridgeBudgetAllocation,
     BridgeConversionRequest,
     BridgePriceRule,
@@ -355,6 +356,23 @@ class AccountedV2Service:
         except ValueError:
             return {"state": "HOLD", "receipt": None}
         return {"state": signed["payload"]["state"], "receipt": signed}
+
+    def corrections(self, idempotency_digest: str, tenant_id: str) -> dict[str, Any]:
+        with self._database.session() as session:
+            claim = session.scalar(
+                select(BridgeAccountedRequest).where(
+                    BridgeAccountedRequest.tenant_id == tenant_id,
+                    BridgeAccountedRequest.idempotency_digest == idempotency_digest,
+                )
+            )
+            if claim is None:
+                return {"state": "NOT_FOUND", "corrections": []}
+            rows = session.scalars(
+                select(BridgeAccountingCorrection)
+                .where(BridgeAccountingCorrection.claim_id == claim.id)
+                .order_by(BridgeAccountingCorrection.attempt_id)
+            )
+            return {"state": "FOUND", "corrections": [row.envelope for row in rows]}
 
     async def prepare(
         self,

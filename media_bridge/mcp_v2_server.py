@@ -37,6 +37,7 @@ class AccountingTools:
         Awaitable[dict[str, Any]],
     ]
     receipt: Callable[[str], Awaitable[dict[str, Any]]]
+    corrections: Callable[[str], Awaitable[dict[str, Any]]] | None = None
 
 
 def schema_digest() -> str:
@@ -127,6 +128,12 @@ def build_mcp_v2_server(
         @server.tool(structured_output=True)
         async def get_accounting_receipt(idempotency_digest: str) -> dict[str, Any]:
             return await accounting.receipt(idempotency_digest)
+
+        if accounting.corrections is not None:
+            @server.tool(structured_output=True)
+            async def get_accounting_corrections(idempotency_digest: str) -> dict[str, Any]:
+                assert accounting.corrections is not None
+                return await accounting.corrections(idempotency_digest)
 
     _advertise(server, accounting is not None)
     return server
