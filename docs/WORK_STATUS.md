@@ -909,3 +909,13 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 미검증: 메타데이터를 제거한 이미지로 실제 Upstage 호출.
 - 다음 순서: 병합·배포 승인, Eoul 배포 후 실제 2장 왕복, 처리 지역 변경과 사진 설명 켜기.
 - 검증 근거: 추가 직전 WORK_STATUS 174709 bytes, SHA256 2D278D0FCF65564F8807FB5D2E63ACE32DA64FECFDE5A521F284306F97BA07B4. 상세는 docs/superpowers/specs/2026-12-22-photo-audio-conversion-proposal.md §12.
+
+### 2026-12-22 — 글자 읽기(Upstage) 이미지 메타데이터 제거 병합·배포
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인("병합·배포 진행")으로 PR #50을 병합(main 929d18b)하고 Data와 Control을 2026-12-22T14:16:52Z에 배포했다. WebP 처리 지연 수정도 포함한다.
+- 배포본: media-bridge-data:0.1.0-sinsan-929d18b(9f6acaf46a6a), media-bridge-control:0.1.0-sinsan-929d18b(73edd430fe94). overlay는 서버 ocr-metadata-929d18b/compose.u12-accounting.yaml이다. 복귀는 photo-metadata-9433fe4/compose.u12-accounting.yaml(Data 9433fe4, Control bc407da)이며 이전 이미지는 보존했다.
+- 검증: 새 이미지 안 오프라인 확인 12조합(Data·Control, JPEG·PNG·WebP, 작은·큰 크기) 모두 위치 정보 제거, 4000x3000 WebP 0.4초. 두 컨테이너 healthy, 오류 로그 0, 배포 전후 DB 상태 동일, 로그인 200, 인증 없는 관리 API와 Gateway 401.
+- 실제 Upstage 확인: 배포된 코드로 합성 JPEG 1장(방향 6, 가짜 위치 정보)을 1회 호출했다. 1.5초에 성공했고, 보낸 파일은 1200x800으로 바로 서 있으며 위치 정보와 EXIF가 없었다. 글자 4줄을 모두 읽었고 차이는 곱셈 기호 x가 ×로 읽힌 한 곳이다. 회계를 거치지 않는 직접 호출이라 사용량 기록에는 남지 않는다(1쪽, 약 0.005달러).
+- 미검증: 제거 전 원본과의 인식 결과 비교, 실제 사진의 인식 품질, 고객 요청 경로 전체를 통한 새 배포본 호출.
+- 다음 순서: Eoul 4단계 배포 후 실제 이미지 2장 왕복, 처리 지역 변경과 사진 설명 켜기. 각각 신산님 승인이 필요하다.
+- 검증 근거: 추가 직전 WORK_STATUS 176568 bytes, SHA256 71303119E8E26B63D3CAF126899DBD9102530D3A82E231AB66B0F096B5A154DB.
