@@ -53,7 +53,7 @@ _CATALOG: tuple[ProviderCatalogEntry, ...] = (
         ("image", "pdf"),
         "https://api.anthropic.com/v1/messages",
         "ANTHROPIC_API_KEY",
-        "claude-3-5-sonnet",
+        "claude-haiku-5-5",
     ),
     ProviderCatalogEntry(
         "gemini-vision",

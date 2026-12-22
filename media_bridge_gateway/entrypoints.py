@@ -22,6 +22,7 @@ from media_bridge.acquisition import MediaAcquirer
 from media_bridge.assets import AssetStore
 from media_bridge.backends import (
     AnalysisBackend,
+    AnthropicVisionBackend,
     BackendStatus,
     OpenAICompatibleVisionBackend,
     SolarAnalysisBackend,
@@ -263,7 +264,9 @@ def build_gateway_process_from_environment() -> GatewayProcess:
                 )
         if ocr_provider is None:
             raise GatewayConfigurationError("analysis Provider is not configured")
-        vision_provider = db_provider("openai-vision", required=False)
+        vision_provider = db_provider("openai-vision", required=False) or db_provider(
+            "anthropic-vision", required=False
+        )
         solar_provider = db_provider("upstage-solar", required=False)
         ocr = UpstageOcrBackend(
             endpoint=ocr_provider.endpoint,
@@ -277,11 +280,26 @@ def build_gateway_process_from_environment() -> GatewayProcess:
         else:
             if not vision_provider.model_id:
                 raise GatewayConfigurationError("vision Provider model is not configured")
-            vision = OpenAICompatibleVisionBackend(
+            vision_id = str(vision_provider.id)
+            vision_target = (vision_provider.catalog_id, vision_provider.endpoint)
+
+            def vision_credential() -> str:
+                current = db_provider_by_id(vision_id)
+                if (current.catalog_id, current.endpoint) != vision_target:
+                    # Never send one company's key to another company's endpoint.
+                    raise ValueError("vision provider changed; restart the gateway")
+                return db_provider_credential(vision_id)
+
+            vision_backend = (
+                AnthropicVisionBackend
+                if vision_provider.catalog_id == "anthropic-vision"
+                else OpenAICompatibleVisionBackend
+            )
+            vision = vision_backend(
                 endpoint=vision_provider.endpoint,
                 model=vision_provider.model_id,
                 api_key_env=None,
-                credential_loader=lambda: db_provider_credential(str(vision_provider.id)),
+                credential_loader=vision_credential,
                 client=client,
             )
         solar = None
@@ -347,6 +365,7 @@ def build_gateway_process_from_environment() -> GatewayProcess:
             analysis_backends_factory=lambda _snapshot: (
                 {"solar": solar} if solar is not None else {}
             ),
+            vision_catalog_id=vision_provider.catalog_id if vision_provider else None,
         )
         runtime = VerifiedSnapshotRuntime(verifier=verifier, generation_factory=factory)
         runtime.load(snapshot_path)

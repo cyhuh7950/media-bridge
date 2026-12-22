@@ -12,6 +12,7 @@ from uuid import UUID
 
 import pytest
 
+from media_bridge.backends import AnthropicVisionBackend
 from media_bridge.config_snapshot import SnapshotVerificationError
 from media_bridge_control.snapshots import SnapshotSigner
 from media_bridge_gateway.entrypoints import (
@@ -19,6 +20,7 @@ from media_bridge_gateway.entrypoints import (
     build_gateway_process_from_environment,
     run_gateway,
 )
+from media_bridge_gateway.runtime import _snapshot_analysis_profile
 from tests.control.snapshot_helpers import private_key_pem, snapshot_body
 
 
@@ -75,10 +77,9 @@ def _install_valid_gateway_environment(
 
     class FakeSession:
         def __init__(self) -> None:
-            self.catalog_reads = 0
             self.provider_id_reads: list[object] = []
 
-        def scalar(self, _statement: object) -> object:
+        def scalar(self, statement: Any) -> object:
             providers = [
                 SimpleNamespace(
                     id="00000000-0000-0000-0000-000000000001",
@@ -92,7 +93,7 @@ def _install_valid_gateway_environment(
                 ),
                 SimpleNamespace(
                     id="00000000-0000-0000-0000-000000000003",
-                    catalog_id="openai-vision",
+                    catalog_id=os.environ.get("TEST_DB_VISION_CATALOG", "openai-vision"),
                     endpoint="https://vision-from-db.test/v1/chat/completions",
                     model_id="vision-model-from-db",
                     enabled=True,
@@ -107,15 +108,18 @@ def _install_valid_gateway_environment(
                     encrypted_api_key="encrypted-solar",
                 ),
             ]
-            value = providers[self.catalog_reads]
-            self.catalog_reads += 1
-            return value
+            wanted = statement.compile().params.values()
+            return next((item for item in providers if item.catalog_id in wanted), None)
 
         def get(self, _model: object, provider_id: object) -> object:
             self.provider_id_reads.append(provider_id)
             return SimpleNamespace(
                 id=provider_id,
                 enabled=True,
+                catalog_id=os.environ.get("TEST_DB_VISION_CATALOG", "openai-vision"),
+                endpoint=os.environ.get(
+                    "TEST_DB_CURRENT_ENDPOINT", "https://vision-from-db.test/v1/chat/completions"
+                ),
                 encrypted_api_key="encrypted-provider",
             )
 
@@ -221,6 +225,66 @@ def test_vision_provider_details_come_from_database_not_environment(
     assert vision._backend._endpoint == "https://vision-from-db.test/v1/chat/completions"
     assert vision._backend._model == "vision-model-from-db"
     asyncio.run(process.close())
+
+
+def test_anthropic_vision_provider_is_used_when_registered(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_valid_gateway_environment(tmp_path, monkeypatch)
+    monkeypatch.setenv("TEST_DB_VISION_CATALOG", "anthropic-vision")
+
+    process = build_gateway_process_from_environment()
+
+    vision = process.runtime.current().gate._vision_backend
+    assert type(vision._backend) is AnthropicVisionBackend
+    assert vision._backend._model == "vision-model-from-db"
+    assert vision._backend._credential_loader() == "db-decrypted-key"
+    asyncio.run(process.close())
+
+
+def test_vision_key_is_withheld_after_the_provider_is_changed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_valid_gateway_environment(tmp_path, monkeypatch)
+    process = build_gateway_process_from_environment()
+    loader = process.runtime.current().gate._vision_backend._backend._credential_loader
+    assert loader() == "db-decrypted-key"
+
+    monkeypatch.setenv("TEST_DB_CURRENT_ENDPOINT", "https://another-company.test/v1/messages")
+
+    with pytest.raises(ValueError, match="restart"):
+        loader()
+    asyncio.run(process.close())
+
+
+@pytest.mark.parametrize(
+    ("routed", "running", "profile"),
+    [
+        ("openai-vision", "openai-vision", "generic"),
+        ("anthropic-vision", "anthropic-vision", "generic"),
+        ("anthropic-vision", "openai-vision", None),
+        ("openai-vision", None, None),
+        (None, "anthropic-vision", "document"),
+    ],
+)
+def test_images_only_go_to_the_routed_vision_provider(
+    routed: str | None, running: str | None, profile: str | None
+) -> None:
+    providers = [{"id": "ocr", "catalog_id": "upstage-document-parse", "enabled": True}]
+    if routed:
+        providers.append({"id": "vision", "catalog_id": routed, "enabled": True})
+    snapshot: Any = SimpleNamespace(
+        body={
+            "providers": providers,
+            "routing_profiles": [
+                {"enabled": True, "analysis_provider_ids": [item["id"] for item in providers]}
+            ],
+        }
+    )
+
+    assert _snapshot_analysis_profile(snapshot, running) == profile
 
 
 def test_invalid_gateway_port_fails_before_process_resources_are_built(

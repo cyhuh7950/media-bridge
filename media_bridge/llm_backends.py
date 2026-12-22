@@ -17,6 +17,7 @@ from media_bridge.backends import (
     SecretConfigurationError,
     _chat_content,
     _failure_code,
+    anthropic_text,
     post_model,
 )
 from media_bridge.openai_chat import TextGenerationOptions, responses_input_to_chat
@@ -272,7 +273,7 @@ class _ProviderTextBackend:
         elif self._protocol == "gemini-generate-content":
             text = _gemini_text(body)
         else:
-            text = _anthropic_text(body)
+            text = anthropic_text(body)
         if text is None:
             return AnalysisResult(BackendStatus.FAILURE, error_code="invalid_response")
         return AnalysisResult(BackendStatus.SUCCESS, analysis=text)
@@ -328,21 +329,6 @@ def _gemini_text(payload: object) -> str | None:
         and part.get("thought") is not True
         and isinstance(part.get("text"), str)
         and part["text"].strip()
-    ]
-    result = "\n".join(texts)
-    return result or None
-
-
-def _anthropic_text(payload: object) -> str | None:
-    if not isinstance(payload, dict) or not isinstance(payload.get("content"), list):
-        return None
-    texts = [
-        block["text"].strip()
-        for block in payload["content"]
-        if isinstance(block, dict)
-        and block.get("type") == "text"
-        and isinstance(block.get("text"), str)
-        and block["text"].strip()
     ]
     result = "\n".join(texts)
     return result or None
