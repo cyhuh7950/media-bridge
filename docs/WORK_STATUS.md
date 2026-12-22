@@ -825,3 +825,14 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 외부 확인: Control 200, Gateway 비인증 401. 47 MB 요청이 프록시를 통과해 Gateway의 401을 받았다(413 아님). 운영 컨테이너에서 PNG·JPEG·WebP·GIF 판독과 schema_digest 65c14b1d를 확인했다. 인증된 요청과 유료 공급자 호출은 하지 않아 실제 변환과 여러 장 정산은 운영에서 미검증이다.
 - 복귀: compose.sinsan.yaml과 unlimited-budget-773a7a3/compose.u12-accounting.yaml(이미지 773a7a3)로 Control/Data를 기동한다. schema 변경은 필요 없다. 현재 overlay는 image-limits-929a786/compose.u12-accounting.yaml이다.
 - 검증 근거: 추가 직전 WORK_STATUS 160245 bytes, SHA256 0B74FA0033DA25938C5686A510D298AF3DDCB38919808CB290C4A9242C7FD65B.
+
+### 2026-12-22 — 관리 화면 405 응답 수정 배포, 사진·음성 변환 제안
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인으로 PR #41을 main 0f93870으로 병합하고 Control만 교체했다(확인 10:33:48Z). 다음 작업은 Eoul 4단계의 2장 시험 binding 대조(우선)이며, 사진·음성 변환은 신산님 결정 대기다.
+- 수정: 화면 주소에 POST·PUT·PATCH·DELETE·OPTIONS를 보내면 500이 나던 문제를 405(Allow: GET, HEAD, no-store)로 고쳤다. 원인은 정적 파일 처리기의 405 예외를 응답으로 바꾸는 계층이 없던 것이다.
+- 검증: 수정 전 15 FAIL 확인. 전체 pytest 769 PASS/6 SKIP, Ruff PASS, mypy 91 PASS. 첫 전체 실행은 PC 과부하 중 별도 프로세스 시험 2건이 실패했고 부하를 낮춘 재실행에서 통과했다.
+- 배포: Control 이미지 0.1.0-sinsan-0f93870(d6b31373fa9b), Compose 차이는 Control image 한 항목. Data는 929a786 그대로이며 재시작하지 않았다. schema 0021, 예산·단가 해시와 정산 건수 전후 동일. 외부에서 다섯 요청 방식 405, 화면·스크립트 200, 관리 API 비인증 401, Gateway 비인증 401 확인.
+- 복귀: compose.sinsan.yaml과 image-limits-929a786/compose.u12-accounting.yaml로 Control을 기동한다. 현재 overlay는 control-405-0f93870/compose.u12-accounting.yaml이다.
+- 미수정 발견: /console-static/ 아래 없는 파일의 404에도 1년 저장 헤더가 붙는다(코드 확인).
+- 제안서: docs/superpowers/specs/2026-12-22-photo-audio-conversion-proposal.md. 결정 대기 항목은 이미지의 해외 업체 전송 허용, 사진 설명 실행 방식, 음성 구현 시기다.
+- 검증 근거: 추가 직전 WORK_STATUS 161831 bytes, SHA256 78B193640233CF5007EA3510D4B4A8D5E207B9BD3D6AEC58BB8785F92A33D3B3.
