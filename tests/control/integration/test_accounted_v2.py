@@ -234,6 +234,11 @@ def test_signed_quote_claim_receipt_and_no_replay(
                 client, "get_accounting_receipt", {"idempotency_digest": binding.idempotency_digest}
             )
             assert looked_up["receipt"] == receipt
+            corrections = call(
+                client, "get_accounting_corrections",
+                {"idempotency_digest": binding.idempotency_digest},
+            )
+            assert corrections == {"state": "FOUND", "corrections": []}
             assert accounting.receipt(binding.idempotency_digest, "client-other") == {
                 "state": "NOT_FOUND",
                 "receipt": None,

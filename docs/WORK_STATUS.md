@@ -712,3 +712,5 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - Eoul 담당 세션에 경로 배포·snapshot 및 보정 계약/검증 의존성을 전달했다. Eoul 측 동일 원본 서명·바인딩·금액 및 중복 검증 후 별도 release 전표 필요. 운영 보정 테이블 migration, Control/Data 호환 배포 및 정확히 두 건의 실제 release는 별도 운영 승인 및 Eoul 계약 검증 확인 전까지 보류한다. 원본 운영 원장 변경 0건.
 - 보정 집중 시험 20 PASS(초기 구현), Ruff 전체 PASS 및 WSL 서버 mypy 127개 파일 PASS. Windows 개인형 패키지까지 WSL에서 mypy 시 플랫폼 종속 기존 오류 4건으로 실패하여 서버 패키지 범위를 재검사했다. 추가 바인딩·downgrade 보존 조건 및 전체 테스트 중이며 최종 결과 후 보완 기록한다.
 - 보정 후보 전체 WSL pytest 731 PASS/6 SKIP/0 FAIL. 이후 서명 원본 추가 바인딩 확인 및 실제 보정 존재 시 downgrade 차단을 강화하고 영향 범위 재검증 22 PASS, Ruff 전체 PASS, 프로젝트 지정 mypy 91개 파일 PASS. 기존 Windows 개인형 플랫폼 종속 검사는 운영 서버 변경 범위와 무관하며 WSL에서 UNVERIFIED. 운영 migration·배포·원장 보정은 승인 및 Eoul 대응 확인 대기.
+- Eoul 담당 세션의 회신 확인. Eoul 측 서명 보정 검증·원장 release·중복 방지 기능 미구현 상태다. 따라서 두 시스템 간 실제 정산 보정 및 Claude Desktop 최종 왕복은 INCOMPLETE. 후보 75d9952 및 PR #29(draft)로 원격 복구 지점을 확보했다. 운영 변경 승인과 Eoul 계약 구현 후 통합 검증한다.
+- MCP 공개 조회 도구의 JSON-RPC 모의 경로를 기존 document/generic 두 프로필에서 추가 검증 2 PASS 및 Ruff PASS. 실제 보정 조회 통합은 운영 적용 전이므로 미검증.
