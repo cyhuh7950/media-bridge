@@ -145,6 +145,7 @@ class ProviderAttemptWriter:
                 raise ValueError("accounted conversion claim invalid")
             rates = []
             reserved = 0
+            expected_stage = None
             if budget is not None:
                 now = datetime.now(UTC)
                 rates = current_rates(session, provider_id, model_id, now)
@@ -206,7 +207,11 @@ class ProviderAttemptWriter:
                 )
                 or 0
             )
-            if claim is not None and (sequence != (0 if stage == "OCR" else 1)):
+            # Each quoted stage is spent once, in the quoted order, image after image.
+            if claim is not None and (
+                sequence >= len(claim.price_stages)
+                or claim.price_stages[sequence] != expected_stage
+            ):
                 raise ValueError("accounted provider replay rejected")
             attempt_id = uuid4()
             session.add(

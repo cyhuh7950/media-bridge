@@ -1,4 +1,4 @@
-"""Fail-closed preparation of one inline PNG for media-bridge-interop/v2."""
+"""Fail-closed preparation of inline images for media-bridge-interop/v2."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ REGION_ENV = "MEDIA_BRIDGE_V2_REGION"
 GRADE_ENV = "MEDIA_BRIDGE_V2_SECURITY_GRADE"
 SECURITY_GRADES = ("PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED")
 
-_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_IMAGE_SIGNATURES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a")
 _PLACEHOLDER = "￼"
 _RETENTION = timedelta(seconds=30)
 _MAX_ENTRIES = 1_024
@@ -64,6 +64,13 @@ def v2_settings_from_environment(environment: Mapping[str, str]) -> V2Settings:
     if grade is not None and grade not in SECURITY_GRADES:
         raise ValueError(f"{GRADE_ENV} must be one of {', '.join(SECURITY_GRADES)}")
     return V2Settings(region, grade)
+
+
+@dataclass(frozen=True, slots=True)
+class _ConvertedImage:
+    digest: str
+    ocr_text: str
+    description: str
 
 
 @dataclass(slots=True)
@@ -155,39 +162,43 @@ class V2Preparer:
         if len(request.assets) > policy.max_assets:
             return _stopped(request, "BLOCKED", Code.SIZE_LIMIT_EXCEEDED)
         target_index = _last_user_index(request.canonical_messages)
-        if len(request.assets) != 1 or target_index is None:
+        if target_index is None:
             return _stopped(request, "BLOCKED", Code.MEDIA_UNSUPPORTED)
-        asset = request.assets[0]
-        if asset.inline_base64 is None or asset.digest is None:
-            return _stopped(request, "BLOCKED", Code.MEDIA_UNSUPPORTED)
-        try:
-            data = base64.b64decode(asset.inline_base64, validate=True)
-        except (binascii.Error, ValueError):
-            return _stopped(request, "BLOCKED", Code.MEDIA_UNSUPPORTED)
-        if len(data) > policy.max_asset_bytes:
-            return _stopped(request, "BLOCKED", Code.SIZE_LIMIT_EXCEEDED)
-        if not data.startswith(_PNG_SIGNATURE) or _digest(data) != asset.digest:
-            return _stopped(request, "BLOCKED", Code.MEDIA_UNSUPPORTED)
+        # Check every image first, so a bad one cannot waste paid conversions of the others.
+        sources: list[tuple[str, str]] = []
+        for asset in request.assets:
+            if asset.inline_base64 is None or asset.digest is None:
+                return _stopped(request, "BLOCKED", Code.MEDIA_UNSUPPORTED)
+            try:
+                data = base64.b64decode(asset.inline_base64, validate=True)
+            except (binascii.Error, ValueError):
+                return _stopped(request, "BLOCKED", Code.MEDIA_UNSUPPORTED)
+            if len(data) > policy.max_asset_bytes:
+                return _stopped(request, "BLOCKED", Code.SIZE_LIMIT_EXCEEDED)
+            if not _is_image(data) or _digest(data) != asset.digest:
+                return _stopped(request, "BLOCKED", Code.MEDIA_UNSUPPORTED)
+            sources.append((asset.inline_base64, asset.digest))
 
-        extracted = await self._service_provider().extract_image_context(
-            ExtractImageContextRequest(
-                content=[
-                    MediaPart(media_type="image", source=Base64Source(data=asset.inline_base64))
-                ],
-                conversion_profile="generic",
-            ),
-            tenant_id=tenant_id,
-        )
-        if extracted.status != "converted" or not extracted.original_image_removed:
-            error = extracted.error.code if extracted.error is not None else ""
-            status, code = _FAILURES.get(error, ("FAILED", Code.MEDIA_UNSUPPORTED))
-            return _stopped(request, status, code)
-
-        ocr_text = extracted.ocr_text or ""
-        description = extracted.visual_description or ""
-        if not (ocr_text or description):
-            return _stopped(request, "FAILED", Code.OCR_FAILED)
-        return self._prepared(request, target_index, asset.digest, ocr_text, description)
+        converted: list[_ConvertedImage] = []
+        for encoded, digest in sources:
+            extracted = await self._service_provider().extract_image_context(
+                ExtractImageContextRequest(
+                    content=[MediaPart(media_type="image", source=Base64Source(data=encoded))],
+                    conversion_profile="generic",
+                ),
+                tenant_id=tenant_id,
+            )
+            if extracted.status != "converted" or not extracted.original_image_removed:
+                error = extracted.error.code if extracted.error is not None else ""
+                status, code = _FAILURES.get(error, ("FAILED", Code.MEDIA_UNSUPPORTED))
+                return _stopped(request, status, code)
+            image = _ConvertedImage(
+                digest, extracted.ocr_text or "", extracted.visual_description or ""
+            )
+            if not (image.ocr_text or image.description):
+                return _stopped(request, "FAILED", Code.OCR_FAILED)
+            converted.append(image)
+        return self._prepared(request, target_index, converted)
 
     def _policy_allows(self, request: InteropV2Request) -> bool:
         policy = request.transformation_policy
@@ -207,25 +218,25 @@ class V2Preparer:
         self,
         request: InteropV2Request,
         target_index: int,
-        asset_digest: str,
-        ocr_text: str,
-        description: str,
+        images: list[_ConvertedImage],
     ) -> InteropV2Result:
-        stages = [("ocr", ocr_text)]
-        sections = [f"[Image text]\n{ocr_text}"] if ocr_text else []
-        if description:
-            stages.append(("vision", description))
-            sections.append(f"[Image description]\n{description}")
-        converted = "\n\n".join(sections)
+        stages: list[tuple[str, str, str]] = []
+        texts: list[str] = []
+        for number, image in enumerate(images, start=1):
+            label = "Image" if len(images) == 1 else f"Image {number}"
+            sections = []
+            stages.append((image.digest, "ocr", image.ocr_text))
+            if image.ocr_text:
+                sections.append(f"[{label} text]\n{image.ocr_text}")
+            if image.description:
+                stages.append((image.digest, "vision", image.description))
+                sections.append(f"[{label} description]\n{image.description}")
+            texts.append("\n\n".join(sections))
 
-        messages = [dict(message) for message in request.canonical_messages]
-        original = messages[target_index]["content"]
-        messages[target_index]["content"] = (
-            converted if original == _PLACEHOLDER else f"{original}\n\n{converted}"
-        )
+        messages = _place(request.canonical_messages, target_index, texts)
         backend_version = _package_version()
         ttl = min(request.transformation_policy.ttl_seconds, _MARKER_MAX_TTL_SECONDS)
-        outputs = [(kind, _digest(text.encode())) for kind, text in stages]
+        outputs = [(source, kind, _digest(text.encode())) for source, kind, text in stages]
         return InteropV2Result(
             contract_version=request.contract_version,
             status="PREPARED",
@@ -234,29 +245,29 @@ class V2Preparer:
             idempotency_key=request.idempotency_key,
             sanitized_messages=messages,
             original_media_removed=True,
-            asset_digests=[asset_digest],
-            media_types=["image"],
+            asset_digests=[image.digest for image in images],
+            media_types=["image"] * len(images),
             transformations=[
                 TransformationEvidence(
                     kind=kind,
                     backend=BACKEND_ID,
                     version=backend_version,
-                    input_digest=asset_digest,
+                    input_digest=source,
                     output_digest=output,
                 )
-                for kind, output in outputs
+                for source, kind, output in outputs
             ],
             backend=BackendEvidence(id=BACKEND_ID, version=backend_version),
             provenance=[
                 ProvenanceEvidence(source=BACKEND_ID, stage=kind, evidence_digest=output)
-                for kind, output in outputs
+                for _source, kind, output in outputs
             ],
             confidence=None,
             warnings=["confidence_unmeasured"],
             information_loss=InformationLossEvidence(present=True, categories=["image_to_text"]),
             required_capabilities_after={"input_modalities": ["text"]},
             token_estimate=TokenEstimate(
-                input=len(converted.encode()), method="utf8_bytes_upper_bound"
+                input=sum(len(text.encode()) for text in texts), method="utf8_bytes_upper_bound"
             ),
             prepared_marker=PreparedMarker(
                 schema_digest="sha256:" + schema_digest(),
@@ -275,6 +286,35 @@ def _package_version() -> str:
 
 def _digest(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def _is_image(data: bytes) -> bool:
+    return data.startswith(_IMAGE_SIGNATURES) or (
+        data.startswith(b"RIFF") and data[8:12] == b"WEBP"
+    )
+
+
+def _place(
+    messages: list[dict[str, Any]], target_index: int, texts: list[str]
+) -> list[dict[str, Any]]:
+    """Put each text where its image stood, or after the last user message if unmarked."""
+
+    placed = [dict(message) for message in messages]
+    marks = sum(message["content"].count(_PLACEHOLDER) for message in messages)
+    if marks != len(texts):
+        original = placed[target_index]["content"]
+        kept = [] if original == _PLACEHOLDER else [original]
+        placed[target_index]["content"] = "\n\n".join([*kept, *texts])
+        return placed
+    remaining = iter(texts)
+    for message in placed:
+        before, *after = message["content"].split(_PLACEHOLDER)
+        if after:
+            pieces = [before.strip()]
+            for following in after:
+                pieces += [next(remaining), following.strip()]
+            message["content"] = "\n\n".join(piece for piece in pieces if piece)
+    return placed
 
 
 def _text_only(messages: list[dict[str, Any]]) -> bool:

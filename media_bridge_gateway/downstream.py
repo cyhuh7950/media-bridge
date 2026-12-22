@@ -22,6 +22,7 @@ from media_bridge.backends import (
     SecretConfigurationError,
     load_secret,
 )
+from media_bridge.contracts import MAX_REQUEST_BYTES
 from media_bridge.llm_backends import ProviderChatError
 from media_bridge.openai_chat import (
     ChatNormalizationError,
@@ -185,7 +186,7 @@ class GuardedResponsesDownstream:
         transport: httpx.AsyncBaseTransport | None = None,
         verify: bool | str = True,
         timeout_seconds: float = 60.0,
-        max_request_bytes: int = 4 * 1024 * 1024,
+        max_request_bytes: int = MAX_REQUEST_BYTES,
         max_response_bytes: int = 8 * 1024 * 1024,
         error_prefix: str = "downstream",
         replay_clock: Callable[[], float] = time.time,

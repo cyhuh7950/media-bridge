@@ -804,3 +804,15 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 복귀: 새 Control 이미지로 schema를 0020으로 downgrade한 뒤 기존 hold-correction-candidate-d28fbfb/compose.u12-accounting.yaml(이미지 0666bdc)로 Control/Data를 기동한다. limit_micros나 valid_until이 NULL인 행이 있으면 먼저 명시 값을 넣어야 한다. 현재 overlay는 unlimited-budget-773a7a3/compose.u12-accounting.yaml이다.
 - 발견 사항(이번 변경과 무관, 미수정): Control 주소의 정의되지 않은 경로에 POST하면 정적 파일 처리의 405가 처리되지 않아 500을 반환한다. 해당 코드 media_bridge_control/static.py는 이번에 변경하지 않았다.
 - 검증 근거: 추가 직전 WORK_STATUS 155864 bytes, SHA256 0F2BED04548AA3CBAC0D74A73BC0FA22B819048D614E68D3F641A77955ABE6F1.
+
+### 2026-12-22 — interop v2 이미지 형식·장수·크기 제한 해제 (미배포)
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 "제한 해제 진행" 지시로 구현과 시험을 마쳤다. 작업 branch claude/lift-image-input-limits(기준 4798012). 다음 작업은 PR·병합과 운영 배포(신산님 승인 대상)이며 DB schema 변경은 없다.
+- 입력: PNG 1장·2 MiB → PNG·JPEG·WebP·GIF(첫 장면을 PNG로 변환), 이미지당 32 MiB, 요청 본문 48 MiB, 1억 화소. 요청의 max_asset_bytes와 max_assets가 더 작으면 그 값을 따른다. 같은 상한을 /mcp, /assets, /v1/responses에도 적용했다. 설치형 media_bridge_local은 변경하지 않았다.
+- 여러 장: 메시지의 U+FFFC 개수가 이미지 수와 같으면 이전 메시지까지 제자리에 변환 글자를 넣고, 다르면 마지막 user 메시지 뒤에 붙인다. 모든 이미지를 먼저 검사한 뒤 순서대로 변환하며 하나라도 실패하면 전체를 중단한다. 그 전에 끝난 변환의 비용은 정산에 남는다.
+- 공동 정산: 이미지가 2장 이상일 때만 binding에 asset_count를 추가하고 asset_digest는 이미지 SHA-256 목록의 digest다. 견적·attempt는 이미지마다 반복하며 견적 순서대로 한 번씩만 쓴다. 1장의 binding은 기존과 같다.
+- 계약: schema_digest ed8833c9 → 65c14b1d. Eoul 소스(6cbbc63f)는 협상 때 받은 값을 쓰는 것을 읽어 확인했다. Eoul은 현재 PNG 1장·2 MiB만 보내며 확장 사용 여부는 미정이다.
+- 유지되는 제한: 글자가 없는 이미지는 실패, PDF·음성·영상은 이 경로에서 변환하지 않음, ticket 60초 안에 각 변환을 시작해야 함.
+- 근거: Upstage 공식 문서 https://console.upstage.ai/docs/capabilities/parse/input-requirements 기준 동기 API는 JPEG·PNG·WebP 지원, 100MB, 2억 화소. GIF는 목록에 없다.
+- 검증: 구현 전 10 FAIL 확인 후 구현. 전체 pytest 754 PASS/6 SKIP/0 FAIL, Ruff PASS, mypy 91 PASS. 31 MiB 이미지 1장 처리 시 메모리 최대 511MB(시험 클라이언트 포함, 시작 108MB). 실제 Upstage 호출은 하지 않았다.
+- 검증 근거: 추가 직전 WORK_STATUS 157919 bytes, SHA256 34EDD981152AC97B91C4C915D3505D727D27B5ADF2D480F5CD76E35A73712506.

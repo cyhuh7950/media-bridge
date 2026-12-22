@@ -8,10 +8,17 @@ from typing import Annotated, Any, Final, Literal
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
-from pydantic import ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    model_serializer,
+    model_validator,
+)
 
 from media_bridge.config_snapshot import canonical_json
-from media_bridge.contracts import StrictModel
+from media_bridge.contracts import MAX_REQUEST_BYTES, StrictModel
 
 ACCOUNTING_VERSION: Final = "media-bridge-accounting/v1"
 Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
@@ -25,10 +32,19 @@ class AccountingBinding(StrictModel):
     trace_digest: Digest
     idempotency_digest: Digest
     asset_digest: Digest
-    asset_bytes: Annotated[int, Field(strict=True, gt=0, le=2 * 1024 * 1024)]
+    asset_bytes: Annotated[int, Field(strict=True, gt=0, le=MAX_REQUEST_BYTES)]
+    # Only sent for several images, so a single image keeps the original binding.
+    asset_count: Annotated[int, Field(strict=True, ge=2, le=64)] | None = None
     target_digest: Digest
     messages_digest: Digest
     policy_digest: Digest
+
+    @model_serializer(mode="wrap")
+    def omit_single_count(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        body: dict[str, Any] = handler(self)
+        if self.asset_count is None:
+            body.pop("asset_count", None)
+        return body
 
 
 class AccountingQuote(StrictModel):

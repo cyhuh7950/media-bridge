@@ -156,7 +156,7 @@ def asset(**changes: Any) -> dict[str, Any]:
     return {key: item for key, item in value.items() if item is not None}
 
 
-JPEG = b"\xff\xd8\xff" + b"0" * 32
+TEXT = b"not an image"
 NOW = datetime.now(UTC)
 STALE_TARGET = {
     "model_id": "text-model",
@@ -178,13 +178,12 @@ STALE_TARGET = {
         ({"policy": {"allowed_output_modalities": ["image"]}}, SETTINGS, "POLICY_DENIED"),
         ({"policy": {"profile": "other"}}, SETTINGS, "POLICY_DENIED"),
         ({"policy": {"backend_allowlist": ["other"]}}, SETTINGS, "POLICY_DENIED"),
-        ({"assets": [asset(), asset()]}, SETTINGS, "MEDIA_UNSUPPORTED"),
         ({"policy": {"max_assets": 1}, "assets": [asset(), asset()]}, SETTINGS,
          "SIZE_LIMIT_EXCEEDED"),
         ({"assets": [{"signed_url": "https://example.test/a.png", "digest": PNG_DIGEST}]},
          SETTINGS, "MEDIA_UNSUPPORTED"),
-        ({"assets": [asset(inline_base64=base64.b64encode(JPEG).decode(),
-                           digest="sha256:" + hashlib.sha256(JPEG).hexdigest())]},
+        ({"assets": [asset(inline_base64=base64.b64encode(TEXT).decode(),
+                           digest="sha256:" + hashlib.sha256(TEXT).hexdigest())]},
          SETTINGS, "MEDIA_UNSUPPORTED"),
         ({"assets": [asset(digest="sha256:" + "0" * 64)]}, SETTINGS, "MEDIA_UNSUPPORTED"),
         ({"assets": [asset(digest=None)]}, SETTINGS, "MEDIA_UNSUPPORTED"),

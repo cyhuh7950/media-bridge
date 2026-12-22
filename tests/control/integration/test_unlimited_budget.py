@@ -77,8 +77,10 @@ class Gateway:
         assert response.status_code == 200
         return response.json()["result"]["structuredContent"]
 
-    def prepare(self, name: str, *, project: str = "project") -> dict[str, Any]:
-        request = {**v2_request(), "request_id": name, "idempotency_key": name}
+    def prepare(
+        self, name: str, *, project: str = "project", **changes: Any
+    ) -> dict[str, Any]:
+        request = v2_request(request_id=name, idempotency_key=name, **changes)
         binding = request_binding(InteropV2Request.model_validate(request))
         quoted = self.call("quote_accounting", {"binding": binding.model_dump(mode="json")})
         quote = quoted["quote"]

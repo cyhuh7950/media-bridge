@@ -25,6 +25,8 @@ from media_bridge.accounting_v1 import AccountingBinding, SignedAccountingEnvelo
 from media_bridge.assets import AssetAccessError, AssetStore
 from media_bridge.config_snapshot import SnapshotVerificationError
 from media_bridge.contracts import (
+    MAX_MEDIA_BYTES,
+    MAX_REQUEST_BYTES,
     AnalyzeErrorImageRequest,
     AnalyzeErrorImageResult,
     ExtractImageContextRequest,
@@ -408,9 +410,9 @@ def build_gateway_app(
     runtime: VerifiedSnapshotRuntime,
     asset_store: AssetStore,
     rate_limiter: CredentialRouteRateLimiter,
-    max_upload_bytes: int = 2 * 1024 * 1024,
-    max_prepare_body_bytes: int = 4 * 1024 * 1024,
-    max_responses_body_bytes: int = 4 * 1024 * 1024,
+    max_upload_bytes: int = MAX_MEDIA_BYTES,
+    max_prepare_body_bytes: int = MAX_REQUEST_BYTES,
+    max_responses_body_bytes: int = MAX_REQUEST_BYTES,
     event_sink: GatewayEventSink | None = None,
     request_id_factory: Callable[[], str] | None = None,
     monotonic: Callable[[], float] = time.monotonic,
@@ -704,7 +706,7 @@ def build_gateway_app(
         streamable_http_path="/mcp",
         json_response=True,
         stateless_http=True,
-        max_request_body_size=4 * 1024 * 1024,
+        max_request_body_size=MAX_REQUEST_BYTES,
     )
     preparer = V2Preparer(
         service_provider=lambda: service,
@@ -810,7 +812,7 @@ def build_gateway_app(
         streamable_http_path="/mcp/v2",
         json_response=True,
         stateless_http=True,
-        max_request_body_size=4 * 1024 * 1024,
+        max_request_body_size=MAX_REQUEST_BYTES,
         transport_security=TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
             allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*", *v2_allowed_hosts],

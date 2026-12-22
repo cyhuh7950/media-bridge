@@ -43,8 +43,8 @@ media, base64, URL, asset/local-path reference를 downstream payload에 남기�
 계속 요구한다. Admin session cookie는
 Data Plane 인증 수단이 아니며 cookie가 있으면 거부한다. 중복 Authorization/Cookie 헤더도
 거부한다. 알려지지 않은 경로는 MCP로 재해석하지 않고 bounded 404를 반환하며 trailing
-slash redirect는 허용하지 않는다. 기본 Responses body 상한은 4 MiB, asset upload 상한은
-2 MiB다.
+slash redirect는 허용하지 않는다. 기본 Responses body 상한은 48 MiB, asset upload 상한은
+32 MiB다.
 
 credential 원문 형식은 P1이 한 번만 발급하는 `mbc_<selector>.<secret>`이며 snapshot에는
 selector, HMAC digest, scopes, expiry, revoked 정보만 들어간다. 원문은 DB, snapshot,
