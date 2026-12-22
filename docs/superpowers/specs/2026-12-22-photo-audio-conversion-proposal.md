@@ -128,3 +128,11 @@ DB 구조 변경은 예상하지 않는다.
 - 안전장치: Gateway가 시작할 때 연결한 공급자와 변환 경로의 공급자가 같을 때만 이미지를 보낸다. 실행 중에 공급자의 회사나 주소가 바뀌면 재시작 전까지 키를 보내지 않는다. 두 공급자를 모두 켜 두면 OpenAI를 먼저 고르고, 경로가 Anthropic이면 변환을 막는다. 하나만 켜 둔다.
 - 자료 처리(공식 문서): 올린 이미지를 학습에 쓰지 않는다. 기본 보관 기간은 30일이다. 처리 지역은 전 세계 또는 미국만 고를 수 있고 저장 지역은 미국뿐이며, 한국은 없다. 출처: [이미지](https://platform.claude.com/docs/en/build-with-claude/vision), [처리 지역](https://platform.claude.com/docs/en/manage-claude/data-residency), [보관 기간](https://platform.claude.com/docs/en/manage-claude/cmek-data-retention), [모델과 가격](https://platform.claude.com/docs/en/models/haiku-5-5/overview).
 - 남은 일: 관리 화면의 모델을 `claude-haiku-5-5`로 변경, 배포, 단가와 경로 적용, 처리 지역 표시를 Eoul과 정리, 실제 사진 확인.
+
+## 12. 사진 메타데이터 제거 (2026-12-22)
+
+- 신산님 요청으로 사진 설명 공급자(OpenAI, Anthropic)에 보내는 모든 이미지를 픽셀에서 다시 만들어 보낸다. GPS·EXIF·XMP·주석, 파일 끝에 붙은 자료, 휴대폰 사진에 함께 든 보조 사진은 보내지 않는다.
+- 색상 프로필과 투명도만 남긴다. 둘 다 보이는 색에 영향을 주기 때문이다. 방향 정보는 픽셀에 적용한 뒤 지운다.
+- 긴 변 2048px 이하 이미지는 크기를 유지한다. PNG와 WebP는 픽셀이 그대로다. JPEG는 원본의 압축 설정으로 다시 저장하므로 미세한 차이가 생긴다(사진에 가까운 합성 그림에서 색상별 평균 0.5/255 이하).
+- 이미지를 읽을 수 없으면 원본을 보내지 않고 `invalid_image`로 실패한다. 전에는 읽지 못한 원본을 그대로 보냈다.
+- 글자 읽기(Upstage)에 보내는 원본은 이번 범위가 아니며 그대로다.

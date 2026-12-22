@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from PIL import Image, ImageOps
+from PIL.JpegImagePlugin import JpegImageFile
 
 
 class BackendStatus(StrEnum):
@@ -198,23 +199,50 @@ def _failure_code(response: httpx.Response, payload: object = None) -> str:
     return "upstream_http"
 
 
-def _reduced_image(data: bytes, mime_type: str) -> tuple[bytes, str]:
-    """Shrink large photos: providers scale them down anyway, and bill the extra pixels."""
+def _outgoing_image(data: bytes) -> tuple[bytes, str]:
+    """Rebuild an image from its pixels, so location and other metadata stay behind.
 
-    try:
-        with Image.open(BytesIO(data)) as image:
-            if max(image.size) <= _VISION_MAX_SIDE and len(data) <= _VISION_MAX_BYTES:
-                return data, mime_type
-            image.thumbnail((_VISION_MAX_SIDE, _VISION_MAX_SIDE))
-            # Re-encoding drops the orientation tag, so apply it to the pixels first.
-            upright = ImageOps.exif_transpose(image).convert("RGBA")
-    except (OSError, ValueError):
-        return data, mime_type
+    Raises when the image cannot be read: the original must never be sent instead.
+    """
+
+    with Image.open(BytesIO(data)) as image:
+        if image.format not in {"JPEG", "MPO", "PNG", "WEBP"}:
+            raise ValueError("unsupported image format")
+        if max(image.size) <= _VISION_MAX_SIDE:
+            cleaned, mime_type = _without_metadata(image)
+            if len(cleaned) <= _VISION_MAX_BYTES:
+                return cleaned, mime_type
+        # Providers scale large photos down anyway, and bill the extra pixels.
+        profile = image.info.get("icc_profile") if image.mode in {"RGB", "RGBA", "P"} else None
+        image.thumbnail((_VISION_MAX_SIDE, _VISION_MAX_SIDE))
+        # Re-encoding drops the orientation tag, so apply it to the pixels first.
+        upright = ImageOps.exif_transpose(image).convert("RGBA")
     flat = Image.new("RGB", upright.size, "white")
     flat.paste(upright, mask=upright.getchannel("A"))
     output = BytesIO()
-    flat.save(output, format="JPEG", quality=90)
+    flat.save(output, format="JPEG", quality=90, icc_profile=profile)
     return output.getvalue(), "image/jpeg"
+
+
+def _without_metadata(image: Image.Image) -> tuple[bytes, str]:
+    # The colour profile and transparency affect how the picture looks. Nothing else is kept.
+    options: dict[str, Any] = {"icc_profile": image.info.get("icc_profile")}
+    image_format = image.format or ""
+    if isinstance(image, JpegImageFile):
+        # Phone photos holding several pictures (MPO) are sent as the main picture only.
+        image_format = "JPEG"
+        # The photo's own compression tables and full colour detail avoid a visible quality loss.
+        options["qtables"] = image.quantization
+        options["subsampling"] = 0
+    elif image_format == "WEBP":
+        options["lossless"] = True
+    upright = ImageOps.exif_transpose(image)
+    transparency = upright.info.get("transparency")
+    # Pillow writes some of these entries, such as comments, back into the new file.
+    upright.info = {} if transparency is None else {"transparency": transparency}
+    output = BytesIO()
+    upright.save(output, format=image_format, **options)
+    return output.getvalue(), f"image/{image_format.lower()}"
 
 
 def _chat_content(payload: object) -> str | None:
@@ -387,7 +415,10 @@ class OpenAICompatibleVisionBackend:
             )
         except (SecretConfigurationError, ValueError):
             return VisionResult(BackendStatus.FAILURE, error_code="configuration")
-        data, mime_type = await asyncio.to_thread(_reduced_image, data, mime_type)
+        try:
+            data, mime_type = await asyncio.to_thread(_outgoing_image, data)
+        except Exception:  # Damaged files raise many different error types.
+            return VisionResult(BackendStatus.FAILURE, error_code="invalid_image")
         encoded = base64.b64encode(data).decode("ascii")
         prompt = (
             "Describe visible information for a text-only model. "
