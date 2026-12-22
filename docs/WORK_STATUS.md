@@ -727,3 +727,9 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 
 - 신산님 지시에 따라 WSL-server(SINSAN)의 기존 3개 QA 산출물(media-bridge-document-4c96848-qa, media-bridge-document-a061799-qa, media-bridge-vision-1450444-qa), 이번 U08·U12의 /tmp 전용 mypy·pytest·venv 3개를 삭제했다. 디렉터리 합계 약 540 MiB. Git metadata 및 활성 mount/process 부재 확인. 격리 PostgreSQL 컨테이너 mb-u08-u12-resume-pg 및 전용 익명 volume 제거 확인. Windows 전송 임시 tar 2개 삭제.
 - 정리 후 WSL QA 디렉터리 0개, 이번 테스트 임시 디렉터리 0개, 기존 배포 소스 및 Eoul relay active, sinsan-server 운영 Control/Data healthy. 운영 DB와 복구 백업 보존. 향후 검증 종료 시 생성한 일시 실행 자원 및 QA 산출물 제거 여부까지 확인한다.
+
+### 2026-12-22 — sinsan-server Media Bridge 이전 이미지·배포 산출물 정리
+
+- 담당 어울(Codex). 신산님 지시로 sinsan-server Media Bridge 17개 이미지 및 배포 디렉터리 조사. origin/main에 포함된 이전 revision, 정확한 image ID/동일 저장소 digest 별칭, 전체 running/stopped container 참조 부재를 확인하여 구버전 이미지 13개 삭제했다. 현재 Control/Data 0666bdc와 직전 복구 이미지(Control 3b00750, Data 9f4de3f) 총 4개 보존. 보정 이후 schema 0020에서 과거 Control을 직접 재시작하는 복구는 호환성 검토 필요하며 발행된 보정 테이블 downgrade 금지.
+- 미참조 후보 디렉터리 6개, 전송 tar 5개, 현재/복귀/회계 디렉터리 내부 재현 가능한 소스·빌드 항목 50개 및 /tmp 빌드 로그 2개 삭제. 현재 Compose overlay와 직전 overlay, 기존 rollback 구성, 운영 Data에서 직접 참조하는 u12-candidate-3b00750/accounting(키 원문 미열람), 이전 DB 백업 및 최신 schema 적용 전 백업 보존. 배포 경로의 임시 tar/build.log 0개. 디스크 사용량 표시 68G→65G, 여유 29G→33G(반올림).
+- 정리 후 두 Compose의 이미지 해석, Control/Data healthy, snapshot 12 document, schema 0020 및 서명 보정 2건, timeout 80/115초, Control 200 및 비인증 Gateway 401 재확인. 최신 DB 백업 pg_restore 목록 검증 PASS. 운영 변경·재시작·공급자 호출 0건. 타 프로젝트 이미지/볼륨 제외.
