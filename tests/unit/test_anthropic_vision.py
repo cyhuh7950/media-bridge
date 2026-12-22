@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 from io import BytesIO
 from typing import Any
 
@@ -79,11 +80,11 @@ async def test_image_is_described_and_usage_is_measured() -> None:
     assert "authorization" not in request.headers
     payload: dict[str, Any] = json.loads(request.content)
     image, text = payload["messages"][0]["content"]
-    assert image["source"] == {
-        "type": "base64",
-        "media_type": "image/png",
-        "data": base64.b64encode(original).decode("ascii"),
-    }
+    source = image["source"]
+    assert (source["type"], source["media_type"]) == ("base64", "image/png")
+    with Image.open(BytesIO(base64.b64decode(source["data"]))) as sent:
+        assert (sent.format, sent.size) == ("PNG", (64, 64))
+        assert sent.tobytes() == Image.open(BytesIO(original)).tobytes()
     assert text["type"] == "text"
     assert payload["max_tokens"] == 1024
 
@@ -107,7 +108,8 @@ async def test_models_that_reject_disabled_thinking_do_not_receive_it() -> None:
 
 
 async def test_large_photo_stays_under_the_encoded_size_limit() -> None:
-    noise = Image.effect_noise((2000, 2000), 100).convert("RGB")
+    # Random colours cannot be compressed, so no lossless format fits the limit.
+    noise = Image.frombytes("RGB", (2000, 2000), os.urandom(2000 * 2000 * 3))
     output = BytesIO()
     noise.save(output, format="PNG", compress_level=0)
     assert len(output.getvalue()) > 7_500_000

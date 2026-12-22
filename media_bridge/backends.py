@@ -205,9 +205,7 @@ def _outgoing_image(data: bytes) -> tuple[bytes, str]:
     Raises when the image cannot be read: the original must never be sent instead.
     """
 
-    with Image.open(BytesIO(data)) as image:
-        if image.format not in {"JPEG", "MPO", "PNG", "WEBP"}:
-            raise ValueError("unsupported image format")
+    with _open_image(data) as image:
         if max(image.size) <= _VISION_MAX_SIDE:
             cleaned, mime_type = _without_metadata(image)
             if len(cleaned) <= _VISION_MAX_BYTES:
@@ -224,6 +222,23 @@ def _outgoing_image(data: bytes) -> tuple[bytes, str]:
     return output.getvalue(), "image/jpeg"
 
 
+def image_without_metadata(data: bytes) -> tuple[bytes, str]:
+    """Clean an image at full size, so small text stays readable."""
+
+    try:
+        with _open_image(data) as image:
+            return _without_metadata(image)
+    except Exception as error:  # Damaged files raise many different error types.
+        raise ValueError("image cannot be read") from error
+
+
+def _open_image(data: bytes) -> Image.Image:
+    image = Image.open(BytesIO(data))
+    if image.format not in {"JPEG", "MPO", "PNG", "WEBP"}:
+        raise ValueError("unsupported image format")
+    return image
+
+
 def _without_metadata(image: Image.Image) -> tuple[bytes, str]:
     # The colour profile and transparency affect how the picture looks. Nothing else is kept.
     options: dict[str, Any] = {"icc_profile": image.info.get("icc_profile")}
@@ -235,7 +250,10 @@ def _without_metadata(image: Image.Image) -> tuple[bytes, str]:
         options["qtables"] = image.quantization
         options["subsampling"] = 0
     elif image_format == "WEBP":
-        options["lossless"] = True
+        # Fast settings: the pixels are the same, and the defaults take half a minute.
+        options |= {"lossless": True, "quality": 0, "method": 0}
+    elif image_format == "PNG":
+        options["compress_level"] = 3
     upright = ImageOps.exif_transpose(image)
     transparency = upright.info.get("transparency")
     # Pillow writes some of these entries, such as comments, back into the new file.
@@ -310,6 +328,11 @@ class UpstageOcrBackend:
             )
         except (SecretConfigurationError, ValueError):
             return OcrResult(BackendStatus.FAILURE, error_code="configuration")
+        if mime_type.startswith("image/"):
+            try:
+                data, mime_type = await asyncio.to_thread(image_without_metadata, data)
+            except ValueError:
+                return OcrResult(BackendStatus.FAILURE, error_code="invalid_image")
         try:
             response = await self._client.post(
                 self._endpoint,

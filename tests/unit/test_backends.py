@@ -388,7 +388,7 @@ async def test_upstage_ocr_success_uses_header_not_url(monkeypatch: pytest.Monke
             client=client,
         )
         result = await backend.extract(
-            data=b"test-image",
+            data=PNG,
             mime_type="image/png",
             filename="capture.png",
         )
@@ -427,7 +427,7 @@ async def test_ocr_no_text_malformed_and_timeout_are_typed(
                 client=client,
             )
             result = await backend.extract(
-                data=b"test-image",
+                data=PNG,
                 mime_type="image/png",
                 filename=None,
             )

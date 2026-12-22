@@ -898,3 +898,14 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 미검증: 실제 사진의 설명 품질, Gateway를 거친 사진 설명과 정산.
 - 복귀: compose.sinsan.yaml과 anthropic-vision-bc407da/compose.u12-accounting.yaml로 Data를 다시 올린다.
 - 검증 근거: 추가 직전 WORK_STATUS 172693 bytes, SHA256 A7098D60EC19144543B29F94AA08356A27DB23E1395B646B36918204E3F24E00. 상세는 docs/superpowers/specs/2026-12-22-photo-audio-conversion-proposal.md §12.
+
+### 2026-12-22 — 글자 읽기(Upstage) 이미지 메타데이터 제거, 배포 전
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 요청으로 Upstage에 보내는 이미지에서도 GPS·EXIF 등을 제거했다. branch claude/strip-ocr-metadata에 커밋 전 상태이며 병합·배포는 승인 대기다. 대상은 Data와 Control 둘 다다(관리 화면의 시험 기능이 Upstage로 직접 보내기 때문).
+- 변경: 크기를 줄이지 않고 방향을 픽셀에 적용한다. PDF는 그대로 보낸다. 읽을 수 없는 이미지는 보내지 않고 실패로 처리한다.
+- 배포된 9433fe4의 문제 수정: WebP 무손실 저장이 느려 2048x1536 약 8.5초, 4000x3000 약 35초가 걸렸다. 빠른 설정으로 각각 약 0.4초, 1.2초가 됐고 픽셀은 같다. 사진 설명이 꺼져 있어 실제 요청에는 영향이 없었다.
+- 검증: 구현 전 새 시험 7건 실패를 확인했다. 834 PASS/6 SKIP(DB 묶음 198, 나머지 636), Ruff PASS, mypy 91 PASS. 첫 전체 실행은 PC 과부하(load 23)에서 준비 시간 초과·연결 끊김과 시험 그림 1건의 경계값 문제로 실패했고, 그림을 고친 뒤 나머지 묶음을 다시 실행해 통과했다.
+- Eoul 4단계 2장 바인딩 시험 값: 배포본으로 계산해 9개 필드와 전체 해시가 모두 일치했고 회신했다. 실제 2장 왕복은 Eoul 배포 후 신산님 승인으로 진행한다.
+- 미검증: 메타데이터를 제거한 이미지로 실제 Upstage 호출.
+- 다음 순서: 병합·배포 승인, Eoul 배포 후 실제 2장 왕복, 처리 지역 변경과 사진 설명 켜기.
+- 검증 근거: 추가 직전 WORK_STATUS 174709 bytes, SHA256 2D278D0FCF65564F8807FB5D2E63ACE32DA64FECFDE5A521F284306F97BA07B4. 상세는 docs/superpowers/specs/2026-12-22-photo-audio-conversion-proposal.md §12.
