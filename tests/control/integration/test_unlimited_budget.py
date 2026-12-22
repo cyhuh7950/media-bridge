@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,7 +22,7 @@ from media_bridge.accounting_v1 import (
     accounting_digest,
     sign_accounting,
 )
-from media_bridge.backends import UpstageOcrBackend
+from media_bridge.backends import OpenAICompatibleVisionBackend, UpstageOcrBackend
 from media_bridge.contracts_v2 import InteropV2Request
 from media_bridge_control.db import Database
 from media_bridge_control.models import BridgeAccountedRequest, BridgePriceRule, BridgeTenantBudget
@@ -31,6 +32,7 @@ from media_bridge_gateway.provider_accounting import (
     ProviderAttemptWriter,
     ProviderRequestContext,
     RecordedOcrBackend,
+    RecordedVisionBackend,
 )
 from media_bridge_gateway.rate_limit import CredentialRouteRateLimiter
 from tests.gateway.helpers import build_test_runtime
@@ -115,15 +117,26 @@ def database(migrated_postgres: str) -> Iterator[Database]:
     value.close()
 
 
-@pytest.fixture()
-def gateway(database: Database, tmp_path: Path) -> Iterator[Gateway]:
+@contextmanager
+def open_gateway(
+    database: Database, tmp_path: Path, *, ocr_text: str = "ERROR 104", vision: bool = False
+) -> Iterator[Gateway]:
     calls: list[str] = []
 
     async def upstream(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.host)
-        return httpx.Response(200, json={"text": "ERROR 104", "usage": {"pages": 1}})
+        if request.url.host == "vision.test":
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": "A blue sky"}}],
+                    "usage": {"prompt_tokens": 42, "completion_tokens": 9},
+                },
+            )
+        return httpx.Response(200, json={"text": ocr_text, "usage": {"pages": 1}})
 
     http = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+    writer = ProviderAttemptWriter(database)
     ocr = RecordedOcrBackend(
         UpstageOcrBackend(
             endpoint="https://ocr.test/ocr",
@@ -131,8 +144,20 @@ def gateway(database: Database, tmp_path: Path) -> Iterator[Gateway]:
             credential_loader=lambda: "synthetic",
             client=http,
         ),
-        ProviderAttemptWriter(database),
+        writer,
         "ocr",
+    )
+    vision_backend = RecordedVisionBackend(
+        OpenAICompatibleVisionBackend(
+            endpoint="https://vision.test/chat/completions",
+            model="vision-model",
+            api_key_env=None,
+            credential_loader=lambda: "synthetic",
+            client=http,
+        ),
+        writer,
+        "vision",
+        "vision-model",
     )
     ticket_signer = Ed25519PrivateKey.generate()
     accounting = AccountedV2Service(
@@ -141,11 +166,15 @@ def gateway(database: Database, tmp_path: Path) -> Iterator[Gateway]:
         bridge_key=Ed25519PrivateKey.generate(),
         ticket_keys={"eoul": ticket_signer.public_key()},
         ocr_provider="ocr",
-        vision_provider=None,
-        vision_model=None,
+        vision_provider="vision" if vision else None,
+        vision_model="vision-model" if vision else None,
     )
     runtime, _, assets = build_test_runtime(
-        tmp_path, ocr=ocr, scopes=["mcp:invoke", "accounting:invoke"], analysis_route=True
+        tmp_path,
+        ocr=ocr,
+        vision=vision_backend,
+        scopes=["mcp:invoke", "accounting:invoke"],
+        analysis_route=not vision,
     )
     app = build_gateway_app(
         runtime=runtime,
@@ -159,6 +188,12 @@ def gateway(database: Database, tmp_path: Path) -> Iterator[Gateway]:
     with TestClient(app, base_url=BASE_URL) as client:
         yield Gateway(client, database, ticket_signer, calls)
     asyncio.run(http.aclose())
+
+
+@pytest.fixture()
+def gateway(database: Database, tmp_path: Path) -> Iterator[Gateway]:
+    with open_gateway(database, tmp_path) as value:
+        yield value
 
 
 def test_unregistered_tenant_is_unlimited_and_recorded(gateway: Gateway) -> None:

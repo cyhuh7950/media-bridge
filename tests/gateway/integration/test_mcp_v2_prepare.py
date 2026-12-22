@@ -73,13 +73,18 @@ def call_prepare(
     tmp_path: Path,
     request: dict[str, Any],
     *,
-    ocr: FakeOcr | None = None,
+    ocr: Any = None,
+    vision: Any = None,
     settings: V2Settings = SETTINGS,
     workspace_factory: Any = None,
     analysis_route: bool = False,
 ) -> dict[str, Any]:
     runtime, _downstream, asset_store = build_test_runtime(
-        tmp_path, ocr=ocr, workspace_factory=workspace_factory, analysis_route=analysis_route
+        tmp_path,
+        ocr=ocr,
+        vision=vision,
+        workspace_factory=workspace_factory,
+        analysis_route=analysis_route,
     )
     app = build_gateway_app(
         runtime=runtime,

@@ -303,20 +303,29 @@ class PreRequestGate:
                     )
                     if ocr_result.status is BackendStatus.FAILURE:
                         raise GateFailureError("ocr_failed", "OCR conversion failed.")
+                    describe = (
+                        conversion_profile == "generic" and self.analysis_profile == "generic"
+                    )
+                    ocr_text = ocr_result.text or ""
                     if ocr_result.status is BackendStatus.NO_TEXT:
-                        raise GateFailureError(
-                            "recognition_insufficient", "Screenshot recognition was insufficient."
-                        )
-                    ocr_text = ocr_result.text or "No text detected."
+                        ocr_text = ""
+                        if not describe:
+                            raise GateFailureError(
+                                "recognition_insufficient",
+                                "Screenshot recognition was insufficient.",
+                            )
+                    elif not ocr_text:
+                        ocr_text = "No text detected."
 
-                    media_ocr_sections.append(ocr_text)
                     page_label = (
                         f"Media {media_index} page {page.page_number}"
                         if acquired.media_type == "pdf"
                         else f"Media {media_index}"
                     )
-                    media_converted_sections.append(f"[{page_label} OCR]\n{ocr_text}")
-                    if conversion_profile == "generic" and self.analysis_profile == "generic":
+                    if ocr_text:
+                        media_ocr_sections.append(ocr_text)
+                        media_converted_sections.append(f"[{page_label} OCR]\n{ocr_text}")
+                    if describe:
                         vision_result = await self._vision_backend.describe(
                             data=page.data,
                             mime_type=page.mime_type,
@@ -331,6 +340,11 @@ class PreRequestGate:
                             media_description_sections.append(description)
                             media_converted_sections.append(
                                 f"[{page_label} Vision]\n{description}"
+                            )
+                        elif not ocr_text:
+                            raise GateFailureError(
+                                "recognition_insufficient",
+                                "Neither text nor a description was obtained.",
                             )
             except GateFailureError as failure:
                 processing_failure = failure
@@ -355,10 +369,14 @@ class PreRequestGate:
 
         try:
             return ConvertedContext(
-                ocr_text=self._sanitizer(
-                    "\n".join(ocr_sections),
-                    forbidden_locators=forbidden_locators,
-                    max_length=200_000,
+                ocr_text=(
+                    self._sanitizer(
+                        "\n".join(ocr_sections),
+                        forbidden_locators=forbidden_locators,
+                        max_length=200_000,
+                    )
+                    if ocr_sections
+                    else ""
                 ),
                 visual_description=(
                     self._sanitizer(

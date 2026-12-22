@@ -1,6 +1,6 @@
 # 글자 없는 사진·음성 변환 제안서
 
-작성 2026-12-22, 담당 어울(Claude Code). 상태: **제안, 신산님 결정 대기.** 코드는 수정하지 않았다. 가격은 같은 날 각 회사 공식 페이지에서 읽었고 세금은 별도다. 모델의 실제 품질과 속도는 시험하지 않았다.
+작성 2026-12-22, 담당 어울(Claude Code). 상태: **사진 설명은 2026-12-22 신산님이 이미지의 해외 업체(OpenAI) 전송을 허용해 '가' 방식으로 구현, 배포 전(§10). 음성은 보류.** §1~§9는 결정 전에 쓴 제안 원문이다. 가격은 같은 날 각 회사 공식 페이지에서 읽었고 세금은 별도다. 모델의 실제 품질과 속도는 시험하지 않았다.
 
 ## 1. 권장안
 
@@ -109,3 +109,12 @@ DB 구조 변경은 예상하지 않는다.
 - 리턴제로: [가격](https://developers.rtzr.ai/docs/pricing/), [파일 변환](https://developers.rtzr.ai/docs/stt-file/)
 - 코드: `media_bridge/gate.py`(글자 없음 처리), `media_bridge_gateway/accounted_v2.py`(견적과 완료 조건), `media_bridge_gateway/entrypoints.py`(공급자 연결), `media_bridge_control/models.py`(단계 제한). 기준 commit 7edd7ca.
 - Eoul 설계: `docs/superpowers/specs/eoul-gateway-design.md` §23.7
+
+## 10. 결정과 구현 (2026-12-22)
+
+- 결정: 이미지를 OpenAI로 보내는 것을 허용. 실행 방식은 권장안 '가'(모든 이미지에 둘 다 실행), 음성은 권장안대로 미룬다.
+- 글자가 없으면 사진 설명으로 넘어가고, 글자와 설명이 모두 없을 때만 실패한다. 사진 설명이 연결되지 않은 경로는 전과 같이 실패하며 이미지를 OpenAI로 보내지 않는다.
+- 긴 변이 2048픽셀을 넘거나 8 MiB를 넘는 이미지는 방향을 바로잡고 줄여서 JPEG로 보낸다. 줄이면 사진의 위치 정보 등 부가 정보도 빠진다. 그보다 작은 이미지는 원본 그대로 보내므로 부가 정보가 남는다.
+- OpenAI 요청에는 `store: false`를 넣고, `gpt-6-luna`에는 추론을 끄는 설정(`reasoning_effort: none`)을 넣는다. 추론은 기본으로 켜져 있고 출력 한도를 함께 쓰기 때문이다.
+- OpenAI 공식 문서 기준: API 자료는 별도로 동의하지 않는 한 학습에 쓰지 않는다. 다만 악용 감시 기록은 기본으로 최대 30일 보관된다. 한국은 저장 지역으로만 제공되고(별도 신청, 이미지는 추가 승인) 처리 지역으로는 제공되지 않는다. 출처: [자료 처리](https://developers.openai.com/api/docs/guides/your-data), [자료 지역](https://developers.openai.com/api/docs/guides/data-residency), [추론](https://developers.openai.com/api/docs/guides/reasoning).
+- 남은 일: 코드 배포, OpenAI 키를 넣은 `openai-vision` 공급자 등록, 단가 등록, 경로에 사진 설명 추가, 처리 지역 표시(`KR`)를 Eoul과 함께 정리, 실제 사진으로 품질·시간·정산 확인.
