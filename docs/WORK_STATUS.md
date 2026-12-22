@@ -887,3 +887,14 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 복구: 단가는 위 version의 2행으로 식별한다.
 - 검증 근거: 추가 직전 WORK_STATUS 170774 bytes, SHA256 60CB6F3E50ACDF70F765EE653C88F38026E8F71AAEBA5753F4FACFCCC4039DDD.
 - Eoul 협의: 신산님 지시로 처리 지역 표시 KR→GLOBAL 동시 변경, 이미지마다 [OCR, VISION] 견적(1장 예약 상한 6,512µ$) 수용 여부, 4단계 시험 값의 예상 시점을 묻는 요청을 전달했다. 회신 대기 중이며 양쪽 설정은 바꾸지 않았다.
+
+### 2026-12-22 — 사진 메타데이터 제거 배포 완료
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인으로 PR #48을 병합(main 9433fe4)하고 Data를 0.1.0-sinsan-9433fe4로 교체했다. 사진 설명은 아직 켜지 않았다. Eoul 4단계 시험 binding이 오면 그 대조가 우선이다.
+- 변경: 사진 설명 공급자에 보내는 모든 이미지를 픽셀에서 다시 만들어 GPS·EXIF·XMP·주석 등을 제거한다. 긴 변 2048px 이하는 크기를 유지하고 방향은 픽셀에 적용한다. 읽을 수 없는 이미지는 원본을 보내지 않고 invalid_image로 실패한다. 글자 읽기(Upstage)에는 원본이 그대로 간다.
+- 검증: 구현 전 새 시험 22건 실패를 확인했다. 전체 824 PASS/6 SKIP, Ruff PASS, mypy 91 PASS. 배포 이미지에서 외부 연결 없이 두 공급자 × JPEG·PNG·WebP × 작은/큰 크기 12건 모두 전송 직전 위치 정보 제거와 방향 유지를 확인했다.
+- 배포: 2026-12-22T12:25:31Z, Data 이미지 16b3ae18f4f6. 바뀐 설정은 Data 이미지 태그뿐이며 Control은 0.1.0-sinsan-bc407da 그대로다. healthy, 전후 DB 상태 동일, 오류 로그 0건.
+- Eoul 회신: 처리 지역은 정책 값 media.dataRegion이며 라우팅 스냅샷 재발행으로 바꿀 수 있다. 1장 [OCR, VISION] 견적은 지금도 받고, 2장 반복 단계는 4단계 변경에 포함된다. 시험 값은 4단계 구현 중 보낼 예정이며, 처리 지역 변경과 사진 설명 켜기는 4단계 대조 후 신산님 승인으로 정하는 데 동의했다.
+- 미검증: 실제 사진의 설명 품질, Gateway를 거친 사진 설명과 정산.
+- 복귀: compose.sinsan.yaml과 anthropic-vision-bc407da/compose.u12-accounting.yaml로 Data를 다시 올린다.
+- 검증 근거: 추가 직전 WORK_STATUS 172693 bytes, SHA256 A7098D60EC19144543B29F94AA08356A27DB23E1395B646B36918204E3F24E00. 상세는 docs/superpowers/specs/2026-12-22-photo-audio-conversion-proposal.md §12.
