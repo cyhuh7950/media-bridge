@@ -928,3 +928,11 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 검증: 구현 전 새 시험 5건 실패를 확인했다. 전체 841 PASS/6 SKIP, Ruff PASS, mypy 91 PASS.
 - 다음 순서: 병합·배포 승인. 이미 브라우저에 저장된 잘못된 응답은 이 수정으로 지워지지 않는다.
 - 검증 근거: 추가 직전 WORK_STATUS 178390 bytes, SHA256 AE57A6B96A41ABF449911888E9F1FC17D1F9D8639834CF85B907F4FAB6DDFB76.
+
+### 2026-12-22 — 관리 화면 정적 파일 404 캐시 수정 병합·배포
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인("병합·배포 진행")으로 PR #52를 병합(main cdd5fd2)하고 Control만 2026-12-22T14:56:30Z에 배포했다. Data는 929d18b 그대로이며 재시작하지 않았다.
+- 배포본: media-bridge-control:0.1.0-sinsan-cdd5fd2(7cafb94b846e). overlay는 서버 static-cache-cdd5fd2/compose.u12-accounting.yaml이다. 복귀는 ocr-metadata-929d18b/compose.u12-accounting.yaml이며 이전 이미지는 보존했다.
+- 검증: healthy, 오류 로그 0, 배포 전후 DB 상태 동일. 공개 주소에서 실제 JS·CSS는 1년 캐시, 없는 파일(404)과 확장자 없는 주소는 no-store, 로그인 200, 인증 없는 관리 API 401을 확인했다.
+- 다음 순서: Eoul 4단계 배포 후 실제 이미지 2장 왕복, 처리 지역 변경과 사진 설명 켜기. 각각 신산님 승인이 필요하다.
+- 검증 근거: 추가 직전 WORK_STATUS 179475 bytes, SHA256 D6AC896660CF5316F94B0A7CF3B3EBFC85D8A614F4C1A94BC580EAFECACD0F82.
