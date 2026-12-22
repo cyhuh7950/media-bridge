@@ -919,3 +919,12 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 미검증: 제거 전 원본과의 인식 결과 비교, 실제 사진의 인식 품질, 고객 요청 경로 전체를 통한 새 배포본 호출.
 - 다음 순서: Eoul 4단계 배포 후 실제 이미지 2장 왕복, 처리 지역 변경과 사진 설명 켜기. 각각 신산님 승인이 필요하다.
 - 검증 근거: 추가 직전 WORK_STATUS 176568 bytes, SHA256 71303119E8E26B63D3CAF126899DBD9102530D3A82E231AB66B0F096B5A154DB.
+
+### 2026-12-22 — 관리 화면 정적 파일 404 캐시 수정, 배포 전
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 요청으로 /console-static/ 아래 없는 파일의 404에 1년 캐시가 붙던 문제를 고쳤다. branch claude/static-404-cache에 커밋 전 상태이며 병합·배포는 승인 대기다. 대상은 Control이다.
+- 원인: 캐시 값을 응답 결과가 아니라 주소 앞부분만 보고 정했다. 확장자 없는 주소(/console-static/missing)는 첫 화면 HTML이 200과 1년 캐시로 나갔고 운영에서도 확인했다.
+- 변경: 실제로 있는 정적 파일의 응답(200·206·304)에만 1년 캐시를 붙이고 나머지는 no-store다.
+- 검증: 구현 전 새 시험 5건 실패를 확인했다. 전체 841 PASS/6 SKIP, Ruff PASS, mypy 91 PASS.
+- 다음 순서: 병합·배포 승인. 이미 브라우저에 저장된 잘못된 응답은 이 수정으로 지워지지 않는다.
+- 검증 근거: 추가 직전 WORK_STATUS 178390 bytes, SHA256 AE57A6B96A41ABF449911888E9F1FC17D1F9D8639834CF85B907F4FAB6DDFB76.
