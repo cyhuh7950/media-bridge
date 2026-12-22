@@ -738,3 +738,9 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 
 - 담당 어울(Codex). 신산님 지시로 ysna-server(ubuntu)에 남은 구배포 확인. Media Bridge 명명 Docker 이미지 및 컨테이너 0개, 별도 배포 체크아웃 없음. 설치형 런타임 구버전 runtime-bfb6dc7, runtime-69f7f84, runtime-32d5b91, runtime-556f538 4개 및 이전 QA의 test.png 삭제. 현재 런처/설정/서비스/프로세스/mount 참조 부재와 credential·지속 데이터 부재를 확인했다. 설치 디렉터리 457M→108M(약 349MiB 정리); 설치형 package 0.1.13 및 검증된 runtime, 설정, 자산, Secret 보존.
 - media-bridge_secret_runtime(36K, 기존 서명·공급자·DB Secret) 및 media-bridge_snapshots(8K, 이전 서명 snapshot) 볼륨은 복구 자료로 보존했다. proxy 이전 설정, Codex 대화/세션, Eoul 관련 구성 및 solar-error-analyzer의 dirty worktree는 각각 복구 또는 별도 작업 자료로 보존했다. 기존 설치형 실행 및 relay는 비활성 상태 확인. ysna shared-db/NPM running, sinsan 운영 Data/Control healthy 재확인. 운영 배포·재기동·DB·원장 변경 없음.
+
+### 2026-12-22 — ysna-server 미사용 설치형 런타임 및 잔존 볼륨 제거
+
+- 담당 어울(Codex). 신산님이 ysna-server에서 Media Bridge 미사용 확정 및 필요성 확인 후 전량 삭제 지시. 설치 서비스 enabled=false, Eoul relay inactive/disabled, 관련 실행·포트·컨테이너/mount 참조 0, local assets 파일 0, shared-db 내 media_bridge 이름의 DB 없음 확인. 과거 ysna active snapshot 3의 ID가 이관된 sinsan 운영 DB에 동일하게 존재함을 확인. sinsan Control/Data 0666bdc healthy, snapshot 12 및 보정 schema 0020/2건 독립 운영 상태 확인.
+- npm 전역 설치 @cyhuh/media-bridge 0.1.13 제거, 런처 및 ~/.media-bridge 설치 디렉터리(108M, 비활성 설정·Secret 포함) 제거, 미사용 Docker 볼륨 media-bridge_secret_runtime 및 media-bridge_snapshots 삭제. 재검사 결과 설치 경로·이름 관련 Docker 이미지/컨테이너/볼륨 0개. Eoul 소유 비활성 relay 및 타 프로젝트 구성·이력 보존. Secret 원문·해시 값 미출력.
+- ysna shared-db/NPM running, sinsan Control/Data healthy, 역사 snapshot 3 및 보정 2건 보존, 공개 Control 200/비인증 Gateway 401 확인. 운영 DB/설정·재시작·공급자 호출 0건.
