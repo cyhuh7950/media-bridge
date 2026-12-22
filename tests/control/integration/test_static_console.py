@@ -92,3 +92,51 @@ def test_console_answers_unsupported_methods_without_a_server_error(
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["cache-control"] == "no-store"
     assert '<div id="root"></div>' not in response.text
+
+
+IMMUTABLE = "public, max-age=31536000, immutable"
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+@pytest.mark.parametrize(
+    ("path", "status"),
+    [
+        ("/console-static/missing.js", 404),
+        # Paths without a suffix fall back to the page, which changes with each release.
+        ("/console-static/missing", 200),
+        ("/console-static", 200),
+    ],
+)
+def test_only_existing_assets_are_cached(
+    tmp_path: Path, method: str, path: str, status: int
+) -> None:
+    client = TestClient(
+        build_console_app(admin_app=_admin_app(), static_root=_static_root(tmp_path)),
+        base_url="https://control.test",
+    )
+
+    response = client.request(method, path)
+
+    assert response.status_code == status
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_existing_assets_stay_cached_for_every_successful_answer(tmp_path: Path) -> None:
+    client = TestClient(
+        build_console_app(admin_app=_admin_app(), static_root=_static_root(tmp_path)),
+        base_url="https://control.test",
+    )
+    url = "/console-static/app.js"
+    full = client.get(url)
+    answers = {
+        200: client.head(url),
+        206: client.get(url, headers={"Range": "bytes=0-3"}),
+        304: client.get(url, headers={"If-None-Match": full.headers["etag"]}),
+    }
+
+    for status, response in answers.items():
+        assert response.status_code == status
+        assert response.headers["cache-control"] == IMMUTABLE
+
+    outside = client.get(url, headers={"Range": "bytes=9999-"})
+    assert (outside.status_code, outside.headers["cache-control"]) == (416, "no-store")

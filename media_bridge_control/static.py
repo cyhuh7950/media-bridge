@@ -42,6 +42,8 @@ class _SpaStaticFiles(StaticFiles):
             and safe_route
         ):
             return FileResponse(self.index_path, media_type="text/html")
+        if response.status_code in {200, 304} and Path(path).parts[:1] == ("console-static",):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
 
 
@@ -78,14 +80,7 @@ class _SecurityHeaders:
                 add(b"permissions-policy", b"camera=(), microphone=(), geolocation=()")
                 if scope.get("scheme") == "https":
                     add(b"strict-transport-security", b"max-age=31536000; includeSubDomains")
-                path = scope.get("path", "")
-                cache_value = (
-                    b"public, max-age=31536000, immutable"
-                    if path.startswith("/console-static/")
-                    else b"no-store"
-                )
-                if b"cache-control" not in lower_names:
-                    headers.append((b"cache-control", cache_value))
+                add(b"cache-control", b"no-store")
                 message["headers"] = headers
             await send(message)
 
