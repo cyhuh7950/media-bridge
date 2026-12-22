@@ -714,3 +714,11 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 보정 후보 전체 WSL pytest 731 PASS/6 SKIP/0 FAIL. 이후 서명 원본 추가 바인딩 확인 및 실제 보정 존재 시 downgrade 차단을 강화하고 영향 범위 재검증 22 PASS, Ruff 전체 PASS, 프로젝트 지정 mypy 91개 파일 PASS. 기존 Windows 개인형 플랫폼 종속 검사는 운영 서버 변경 범위와 무관하며 WSL에서 UNVERIFIED. 운영 migration·배포·원장 보정은 승인 및 Eoul 대응 확인 대기.
 - Eoul 담당 세션의 회신 확인. Eoul 측 서명 보정 검증·원장 release·중복 방지 기능 미구현 상태다. 따라서 두 시스템 간 실제 정산 보정 및 Claude Desktop 최종 왕복은 INCOMPLETE. 후보 75d9952 및 PR #29(draft)로 원격 복구 지점을 확보했다. 운영 변경 승인과 Eoul 계약 구현 후 통합 검증한다.
 - MCP 공개 조회 도구의 JSON-RPC 모의 경로를 기존 document/generic 두 프로필에서 추가 검증 2 PASS 및 Ruff PASS. 실제 보정 조회 통합은 운영 적용 전이므로 미검증.
+
+### 2026-12-22 — 서명 보정 운영 적용 확정
+
+- 담당 어울(Codex). 신산님 승인으로 보정 후보 d28fbfb 재검증 완료: 전체 pytest 731 PASS/6 SKIP/0 FAIL, Ruff PASS, 지정 mypy 91 PASS, Control web typecheck/build PASS. PR #29 main 병합 0666bdc76c67f644a7fe40b9c379391c1bc89e33, candidate와 merged-main Git tree 동일. Windows main/원격 동기화 및 보정 branch/worktree 정리 완료.
+- sinsan-server shared-db의 media_bridge DB만 적용 전 pg_dump custom 백업(197554 bytes), pg_restore 목록 구문 검사 PASS. 백업 경로 backups/media_bridge-pre-0020-20261222T032519Z.dump. 기존 Control/Data 이미지 및 compose overlay 복귀 자료 보존.
+- Compose 렌더링 구성 대조에서 Control 및 Data image 두 항목만 변경. Control 정상 startup migration으로 schema 0020_vision_hold_corrections 적용 후 빈 보정 테이블 확인, Data도 0666bdc 교체 완료. Control/Data healthy, 실제 revision label 동일. 운영 snapshot 12 document, 모델 80초, NPM Gateway 115초, 비인증 Gateway 401, Control 200 확인. OpenAI Vision 등록·호출 0건.
+- 신산님이 확인한 공급자 청구액 0을 근거로 기존 두 signed Vision HOLD에 운영자 서명 보정 함수로 각 19,815µ$를 적용했다. correction_id 4ce5be5aaba14857b6cc93fae155a302 및 7798e0e1a00e47d5861ee18d97254943, 합계 39,630µ$. 기존 원본 서명 및 envelope digest 불변, 사용량 UNKNOWN 유지, allocation RELEASED·retained 0·provider_billed 0·calculated None, 기존 OCR 지출 불변, RESERVE/HOLD/RELEASE 전표, 중복 실행 시 동일 보정 반환 확인. 보정 2건만 발행. 원장 직접 SQL 수정 및 공급자 호출 없음. 발행 후 보정 테이블 downgrade 금지.
+- Eoul-Gateway 담당이 Claude Code임을 신산님이 직접 정정했고 전달은 신산님이 맡으셨다. 보정 계약과 Eoul에서 할 원본 영수증 검증·별도 전표·중복 방지·두 건 release·이미지 왕복 1회 및 감사 검증 요청, 보정 발행 완료 식별자와 운영 SHA를 신산님에게 전달했다. 기존 Codex Eoul 세션에는 신산님의 대기 지시를 확인했고 추가 지시하지 않았다. Media Bridge 운영 반영 PASS, Eoul 운영 보정 및 실제 Claude Desktop 이미지 왕복/정산/감사는 담당 결과 회신 전 UNVERIFIED/INCOMPLETE.
