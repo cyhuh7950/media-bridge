@@ -692,3 +692,13 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 두 과거 소스 경로를 참조하는 활성 서비스·Docker mount가 없으며, WSL의 활성 Eoul relay는 별도 `~/.local/bin` 스크립트를 사용하고 설치형 runtime은 중지 상태였다. 현재 sinsan-server Data/Control은 자체 로컬 Secret 및 볼륨을 사용하고 모두 healthy였다.
 - 중복 Secret을 포함한 이전 runtime 체크아웃, 별도 과거 소스의 미사용 venv/pytest·mypy·Ruff 캐시, build·egg-info·web/dist·Python 캐시, 해당 작업의 /tmp 전용 QA 경로 5개를 삭제했다. 삭제 디렉터리 50개, 남은 과거 소스 용량 301MB→20MB, Git clean, /tmp 대상 0개 확인.
 - 복구를 위해 WSL의 과거 `media-bridge` 소스(`2ddfafaa`, 원격 보존 태그 `archive/gateway-private-http-diagnostics-20261027`), 이전 Secret 6개, .env와 DB·assets·snapshots 볼륨, 설치형 설정 및 활성 Eoul relay를 보존했다. 정리 후 relay active, sinsan-server Data/Control healthy 확인. 별도 지속 데이터 삭제·운영 변경·모델 호출은 수행하지 않았다.
+
+### Vision 429 billing error classification
+
+- 신산님 승인 U08·U12 실제 이미지 검수 지원. Base main 655ac2a, branch codex/vision-credit-failure. 기존 운영 OpenAI Vision `gpt-4o-mini`에 합성 이미지 진단 1회에서 HTTP429/insufficient_quota/credit_balance_exhausted 및 usage 미보고를 확인하였다. OpenAI 공식 error-code 문서의 신용 잔액 소진과 일치한다. `_failure_code`가 모든 429를 rate_limit으로 축약하던 현상을 mock RED 2건으로 확인하고, Vision 응답에서 공식 과금/사용 한도 코드만 allowlist로 구분했다. 공급자 원문·임의 코드·키는 저장하지 않으며 unknown usage의 HOLD 동작을 유지한다. Windows 집중88 PASS, Ruff·mypy PASS. 운영 대체 자격 및 기존 보류액 확정 근거는 사용자 결정 대기. 기존 모델 호출 무조건 재시도 없이 유지, main 병합하지 않음.
+
+### 2026-12-22 — U08·U12 인수 및 재개
+
+- 재개 요약: 어울(Codex), 신산님 최신 지시로 기존 `a061799` 경로 수정 후보를 인수한다. 전체 회귀 검증 후 main 병합 및 sinsan-server Data 배포, 기존 Control DB의 현재 Document Parse 단독 설정을 서명 snapshot으로 재발행한다. OpenAI Vision 재등록·재호출 금지. 원본 서명 영수증을 보존하는 HOLD 보정 계약을 구현·검증하며, 승인된 두 건 이외 운영 원장 임의 변경은 금지한다.
+- 검증 근거: 기존 main/원격 `655ac2a`, 후보/원격 `a061799` 일치, 후보 tracked clean. 운영 Data `9033e89` 및 Control `3b00750` healthy. snapshot 11은 Vision+OCR, 실제 DB는 OCR 단독이며 두 body의 변경 항목은 providers/routing_profiles다. Vision HOLD 2건 각 19,815µ$ 및 서명 HOLD 확인. 기존 WORK_STATUS 132360 bytes, SHA256 A3F741AA8EB0DB9454B3D0C7DFA04755C7126F295709B3578AAB394E0CE246FC. 별도 DEVELOPMENT_ENVIRONMENT.md는 없음. 기존 운영 복귀 기록과 실제 Compose를 대조한다.
+- 후보 재검증: WSL Linux 격리 PostgreSQL 전체 730 PASS/6 SKIP/0 FAIL, Ruff 및 mypy 90개 파일 통과. 별도 설치형 E2E/브라우저와 Linux PowerShell 테스트는 미수행. 사용자 직접 지시의 배포 범위는 Data와 snapshot 재발행이다. 실제 이미지 호출은 Eoul 최종 검수 범위다.

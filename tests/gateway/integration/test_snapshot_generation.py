@@ -5,6 +5,7 @@ import hashlib
 import hmac
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -137,7 +138,7 @@ def test_auto_resolves_to_llm_model_not_first_analysis_model() -> None:
         body=body,
     )
     factory = GatewayTransactionFactory(
-        gate_factory=lambda _snapshot: object(),
+        gate_factory=lambda _snapshot: SimpleNamespace(analysis_profile=None),
         downstream_factory=lambda _snapshot: object(),
         receipt_signer=receipt_signer,
         state_store_factory=GatewayStateStore,

@@ -465,6 +465,34 @@ async def test_vision_backend_extracts_description(monkeypatch: pytest.MonkeyPat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("provider_code, expected_code", [
+    ("credit_balance_exhausted", "credit_balance_exhausted"),
+    ("organization_spend_limit_exceeded", "organization_spend_limit_exceeded"),
+    ("rate_limit_exceeded", "rate_limit"),
+    ("untrusted-sensitive-value", "rate_limit"),
+])
+async def test_vision_429_distinguishes_billing_from_throttling(
+    monkeypatch: pytest.MonkeyPatch, provider_code: str, expected_code: str,
+) -> None:
+    monkeypatch.setenv("TEST_VISION_KEY", "vision-secret")
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, json={"error": {
+            "code": provider_code, "type": "insufficient_quota", "message": "sensitive"
+        }})
+    async with _client(httpx.MockTransport(handler)) as client:
+        backend = OpenAICompatibleVisionBackend(
+            endpoint="https://api.openai.com/v1/chat/completions", model="gpt-4o-mini",
+            api_key_env="TEST_VISION_KEY", client=client,
+        )
+        result = await backend.describe(data=b"image", mime_type="image/png", profile="document")
+    assert result.status is BackendStatus.FAILURE
+    assert result.error_code == expected_code
+    assert result.evidence is not None
+    assert result.evidence.usage_status == "UNKNOWN"
+    assert "sensitive" not in repr(result)
+
+
+@pytest.mark.asyncio
 async def test_vision_backend_rejects_non_image_mime_without_network(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

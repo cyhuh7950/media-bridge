@@ -358,8 +358,6 @@ def build_gateway_process_from_environment() -> GatewayProcess:
         accounting = None
         accounting_key_id = os.environ.get("MEDIA_BRIDGE_ACCOUNTING_BRIDGE_KEY_ID", "").strip()
         if accounting_key_id:
-            if vision_provider is None or not vision_provider.model_id:
-                raise GatewayConfigurationError("accounting requires a configured Vision Provider")
             private_key = serialization.load_pem_private_key(load_secret(
                 "MEDIA_BRIDGE_ACCOUNTING_BRIDGE_PRIVATE_KEY"
             ).encode(), password=None)
@@ -372,8 +370,9 @@ def build_gateway_process_from_environment() -> GatewayProcess:
             accounting = AccountedV2Service(
                 db, bridge_key_id=accounting_key_id, bridge_key=private_key,
                 ticket_keys={_required("MEDIA_BRIDGE_ACCOUNTING_EOUL_KEY_ID"): public_key},
-                ocr_provider=str(ocr_provider.id), vision_provider=str(vision_provider.id),
-                vision_model=vision_provider.model_id,
+                ocr_provider=str(ocr_provider.id),
+                vision_provider=str(vision_provider.id) if vision_provider else None,
+                vision_model=vision_provider.model_id if vision_provider else None,
             )
         app = build_gateway_app(
             runtime=runtime,

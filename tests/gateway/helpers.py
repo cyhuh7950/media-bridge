@@ -123,6 +123,7 @@ def build_test_runtime(
     state_store_factory: Callable[[], GatewayStateStore] = GatewayStateStore,
     raw_credential: str = TEST_RAW_CREDENTIAL,
     scopes: list[str] | None = None,
+    analysis_route: bool = False,
 ) -> tuple[VerifiedSnapshotRuntime, RecordingDownstream, AssetStore]:
     now = datetime(2026, 8, 24, tzinfo=UTC)
     signer = SnapshotSigner(key_id="gateway-key", private_key_pem=private_key_pem())
@@ -167,6 +168,14 @@ def build_test_runtime(
             ]
         },
     }
+    if analysis_route:
+        body["providers"] = [
+            {"id": "ocr", "catalog_id": "upstage-document-parse", "enabled": True},
+            {"id": "vision", "catalog_id": "openai-vision", "enabled": True},
+        ]
+        body["routing_profiles"] = [
+            {"id": "route", "enabled": True, "analysis_provider_ids": ["ocr"]}
+        ]
     snapshot = signer.sign(
         snapshot_id=UUID("00000000-0000-0000-0000-000000000001"),
         version=1,

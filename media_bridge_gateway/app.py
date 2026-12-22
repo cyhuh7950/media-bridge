@@ -755,17 +755,19 @@ def build_gateway_app(
         )
         return result
 
-    def accounting_context() -> tuple[str, int]:
+    def accounting_context() -> tuple[str, int, str | None]:
         subject, generation = current_subject.get(), current_generation.get()
         if subject is None or generation is None or "accounting:invoke" not in subject.scopes:
             raise ValueError("accounting scope unavailable")
-        return subject.tenant_id, generation.version
+        return subject.tenant_id, generation.version, generation.gate.analysis_profile
 
     async def quote_accounting(binding: AccountingBinding) -> dict[str, Any]:
         try:
-            tenant, revision = accounting_context()
+            tenant, revision, analysis_profile = accounting_context()
             assert accounting is not None
-            quote = await asyncio.to_thread(accounting.quote, binding, tenant, revision)
+            quote = await asyncio.to_thread(
+                accounting.quote, binding, tenant, revision, analysis_profile
+            )
             return {"state": "QUOTED", "quote": quote.model_dump(mode="json")}
         except Exception:
             return {"state": "ACCOUNTING_REJECTED"}
@@ -773,16 +775,17 @@ def build_gateway_app(
     async def prepare_accounted(request: InteropV2Request, quote: SignedAccountingEnvelope,
                                 ticket: SignedAccountingEnvelope) -> dict[str, Any]:
         try:
-            tenant, revision = accounting_context()
+            tenant, revision, analysis_profile = accounting_context()
             assert accounting is not None
             return await accounting.prepare(request, quote, ticket, tenant_id=tenant,
-                                            policy_revision=revision, convert=preparer.prepare)
+                                            policy_revision=revision, convert=preparer.prepare,
+                                            analysis_profile=analysis_profile)
         except Exception:
             return {"state": "ACCOUNTING_REJECTED", "result": None, "receipt": None}
 
     async def get_accounting_receipt(idempotency_digest: str) -> dict[str, Any]:
         try:
-            tenant, _revision = accounting_context()
+            tenant, _revision, _profile = accounting_context()
             assert accounting is not None
             return await asyncio.to_thread(accounting.receipt, idempotency_digest, tenant)
         except Exception:
