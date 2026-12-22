@@ -24,6 +24,12 @@ class _SpaStaticFiles(StaticFiles):
         try:
             response = await super().get_response(path, scope)
         except HTTPException as error:
+            # Nothing above this app turns exceptions into responses.
+            if error.status_code == 405:
+                return Response(
+                    status_code=405,
+                    headers={"Allow": "GET, HEAD", "Cache-Control": "no-store"},
+                )
             if error.status_code != 404:
                 raise
             response = Response(status_code=404)

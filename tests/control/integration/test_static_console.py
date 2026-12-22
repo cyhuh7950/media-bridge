@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
@@ -71,3 +72,23 @@ def test_console_rejects_missing_or_incomplete_static_build(tmp_path: Path) -> N
             assert str(error) == "console_static_build_invalid"
         else:
             raise AssertionError("invalid static build was accepted")
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+@pytest.mark.parametrize("path", ["/", "/not-defined", "/console-static/app.js"])
+def test_console_answers_unsupported_methods_without_a_server_error(
+    tmp_path: Path, method: str, path: str
+) -> None:
+    client = TestClient(
+        build_console_app(admin_app=_admin_app(), static_root=_static_root(tmp_path)),
+        base_url="https://control.test",
+        raise_server_exceptions=False,
+    )
+
+    response = client.request(method, path)
+
+    assert response.status_code == 405
+    assert response.headers["allow"] == "GET, HEAD"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["cache-control"] == "no-store"
+    assert '<div id="root"></div>' not in response.text
