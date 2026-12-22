@@ -52,7 +52,7 @@ def test_fresh_upgrade_creates_control_plane_schema(clean_postgres: str) -> None
     with engine.connect() as connection:
         revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
     engine.dispose()
-    assert revision == "0020_vision_hold_corrections"
+    assert revision == "0021_unlimited_budget_default"
     assert {
         "catalog_id",
         "protocol",
@@ -153,3 +153,27 @@ def test_user_identity_is_unique_and_snapshot_rows_are_immutable(clean_postgres:
             text("UPDATE snapshots SET digest = 'sha256:changed' WHERE version = 1")
         )
     engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "INSERT INTO bridge_tenant_budgets (tenant_id, held_micros, spent_micros, blocked) "
+        "VALUES ('unlimited', 0, 0, false)",
+        "INSERT INTO bridge_price_rules (id, provider_id, model_id, version, metric, "
+        "rate_numerator, rate_denominator, max_quantity, valid_from) VALUES "
+        "('00000000-0000-0000-0000-000000000031', 'p', 'm', 'v', 'pages', 1, 1, 1, now())",
+    ],
+)
+def test_unlimited_defaults_are_storable_and_block_downgrade(
+    clean_postgres: str, statement: str
+) -> None:
+    config = _config(clean_postgres)
+    command.upgrade(config, "head")
+    engine = create_engine(clean_postgres)
+    with engine.begin() as connection:
+        connection.execute(text(statement))
+    engine.dispose()
+
+    with pytest.raises(RuntimeError, match="unlimited"):
+        command.downgrade(config, "0020_vision_hold_corrections")

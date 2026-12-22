@@ -755,3 +755,41 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 
 - 담당 어울(Codex). 신산님이 18642 복구를 취소한 뒤 해당 배포형이 필요 없다고 확정했다. 이전 복구 보존 판정을 최신 직접 지시에 따라 변경한다. WSL-server(SINSAN, daon)의 미사용 checkout 2ddfafaa는 clean이며 원격 보존 tag archive/gateway-private-http-diagnostics-20261027로 소스 이력 확보. 실제 컨테이너·mount·실행·서비스 참조 부재 확인.
 - 기존 배포 경로 /home/daon/deploy/media-bridge(20M, .env와 과거 Secret 6개 포함) 및 Docker 볼륨 media-bridge_assets, media-bridge_database(64M, 별도 PG18), media-bridge_snapshots(8K)를 삭제했다. 배포형 고유 데이터는 폐기 대상이며 sinsan DB를 변경하지 않았다. 삭제 후 WSL Media Bridge 관련 Docker 이미지/컨테이너/볼륨 0개 확인. 설치형 8642 및 해당 Secret과 직전 복귀 런타임은 계속 사용되므로 보존했다. 설치형 127.0.0.1:8642 및 relay 172.17.0.1:8642 HTTP 200, relay active 확인. 신규 모델 호출·서비스 재시작·타 프로젝트 변경 없음.
+
+### 2026-12-22 — Vision HOLD 보정 두 건 Eoul 전달 및 적용 회신
+
+- 재개 요약: 담당 어울(Claude Code). 보정 두 건의 Eoul 적용은 Eoul 담당 회신 기준 완료. 다음 작업은 Claude Desktop 합성 이미지 왕복 1회(Document Parse → Solar)와 정산·감사 검수이며, 새 tenant 자격 발급은 신산님 별도 승인 대상이다. 등록된 Eoul ticket 공개키와 짝이 맞는 서명키 확보 및 새 tenant 예산도 필요하다.
+- 기존 tenant 자격 재발급은 하지 않았다. Gateway tenant가 `client-<selector>`로 정해지고 발급 API가 selector를 받지 않아 새 자격은 새 tenant가 된다. 또한 /mcp/v2는 mcp:invoke와 accounting:invoke가 모두 필요하며 조회 전용 scope는 없다.
+- 신산님 승인으로 서명 envelope 파일 전달 방식을 사용했다. 운영 DB 읽기 전용 트랜잭션으로 영수증 2건·보정 2건을 추출하고 receipt_digest, tenant·receipt·request·allocation·attempt 바인딩, 보류액=해제액 19,815µ$, provider_billed 0을 확인했다. daon-server `/home/ubuntu/deploy/eoul-gateway/final-candidate-b62e452a/u12-correction-input/`에 JSON 2개를 전달(폴더 700, 파일 600)하고 송수신 SHA-256 일치를 확인했다. 비밀키·자격은 전달하지 않았다.
+- Eoul 담당 회신: daon의 기존 Bridge 공개키로 서명 4개 검증 PASS, 배포본 b62e452a로 별도 RELEASE 2건 합계 39,630µ$ 기록(2026-12-22 06:22:38Z), 원본 HOLD 영수증 불변, 감사 조회 보류 0·해제 19,815µ$·OCR 5,000µ$ 유지. Media Bridge 측에서 Eoul 원장을 독립 대조하지 않았고, Eoul 콘솔 화면은 열어 확인하지 않았다고 회신받았다.
+- Media Bridge 코드·운영 설정·DB 변경, 재시작, 공급자 호출 0건. 전달 파일은 daon에 남아 있다.
+- 검증 근거: 추가 직전 WORK_STATUS 147572 bytes, SHA256 AAE9F805FF8D7F17E6D38047D27D7747E507055999A8A3B6B4D1805B0C3E48B3. main afa938c, 운영 Control/Data 0666bdc healthy.
+
+### 2026-12-22 — U08·U12 이미지 왕복 및 공동 정산 1회 대조
+
+- 재개 요약: 담당 어울(Claude Code). 시험용 Eoul 키로 보낸 Messages 이미지 1회의 변환·정산은 양측 대조 PASS. 실제 Claude Desktop 화면에서의 이미지 왕복은 미검증이다. 다음 작업은 상시 사용 설정(예산 한도, 단가 기간·실제 가격 확인, Eoul Solar vision 증거 갱신 방식) 결정과 Desktop 화면 검수이며, 예산·단가 변경은 신산님 승인 대상이다.
+- 신산님 승인 및 수행: 신산님이 관리 화면에서 접근 키 eoul-u12-image-20261222(selector fGz19V6WBQ9dosxf, mcp:invoke+accounting:invoke, 자동 만료 없음)를 발급하고 snapshot 13(07:07:18Z)을 발행했다. 12와의 차이는 data_plane_auth뿐이다. 이미 폐기된 옛 키 3개는 신산님이 목록에서 삭제했다. 운영 DB에 tenant client-fGz19V6WBQ9dosxf 예산 5,000µ$ 1행과 Document Parse 단가 eoul-u12-image-20261222-ocr(1페이지 5,000µ$, 2026-12-23 07:06:06Z 만료) 1행을 추가했다. 단가는 이전 QA 값이며 Upstage 현재 가격은 미확인이다.
+- Bridge 직접 대조(07:30:15Z~07:30:17Z): OCR attempt 2→3(CONFIRMED_SUCCESS), VISION 2 유지, Upstage document-digitization HTTP 200 1건, MCP 호출 4건 모두 200. 영수증 PREPARED, policy 13, calculated 5,000·retained 0, request_digest cde3a6f6. 영수증 envelope SHA-256 5273ac48이 Eoul 보관값과 일치. tenant 예산 spent 5,000·held 0.
+- Eoul 회신(독립 대조 아님): 감사 bb7e2e31, HTTP 200 정상 종료, SETTLED, Bridge 5,000µ$·Solar 207µ$, 응답에 이미지 문구 포함(숫자 1개는 미확인). 별도로 Solar vision 증거 갱신에 유료 호출 1회 사용, 만료 2026-12-23 07:13:22Z. 시험용 Eoul 키 폐기.
+- 현재 제약: 신산님 결정으로 Eoul 기본 정책(generation 256)에 이 자격의 mediaBridge 연결이 고정됐으므로 접근 키를 폐기하지 않는다. 예산이 모두 소진돼 추가 이미지 변환은 견적 단계에서 거절된다. 예산은 누적 한도이며 자동 초기화되지 않는다.
+- Control/Data 0666bdc healthy, 코드·이미지 변경 및 재시작 0건.
+- 검증 근거: 추가 직전 WORK_STATUS 149597 bytes, SHA256 74DE2EB404BB3D0DCE4ADCBE7C54646C0DB0F1799F55AD92649215895A34EBC8.
+
+### 2026-12-22 — 이미지 변환 예산 무제한 및 연속 단가 적용
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 결정: 예산은 정할 수 있으나 기본값은 무제한이며 금액과 기한 모두 미지정이 default다. 운영 데이터는 사실상 무제한으로 적용했다. 다음 작업은 이 기본값의 코드·schema 반영 여부 결정(신산님 승인 대상)이다.
+- 운영 DB 적용(신산님 지시, 단일 트랜잭션): tenant client-fGz19V6WBQ9dosxf limit_micros 5,000 → 9,007,199,254,740,991. Document Parse 단가 2행 추가: 2026-12-23 07:06:06Z~2027-02-16 00:00Z 1페이지 5,000µ$, 이후 1페이지 10,000µ$(valid_until 9999-01-01). 기존 행과 겹침 없음 확인. 적용 후 새 이미지 변환 호출로는 검증하지 않았다.
+- 현재 제약: schema의 limit_micros와 valid_until이 NOT NULL이라 '미지정'을 표현할 수 없어 큰 값과 먼 날짜로 대신했다. 예산 행이나 유효 단가가 없는 tenant는 공동 정산 견적이 거절되므로 무제한 default는 아직 코드에 반영되지 않았다(accounted_v2.py quote/_claim, provider_accounting.py start).
+- 가격 근거: https://www.upstage.ai/pricing/api 표준 1페이지 0.01달러(부가세 10% 별도). 2026-11-16~2027-02-16 0.005 표시는 설명이 없어 할인으로 추정했으며 실제 청구서 대조는 미수행.
+- Eoul 회신 제한(코드 확인, 실제 시험 아님): 앞 메시지에 이미지가 남은 대화는 거절되고, Solar vision 증거는 24시간마다 수동 갱신이 필요하다. 견적 거절이나 증거 만료는 텍스트 요청에 영향이 없다. 실제 Claude Desktop 화면 검수는 미검증.
+- 복구: 한도는 limit_micros를 원하는 값으로 갱신하면 되고, 추가한 단가는 version upstage-document-parse-standard-to-20270216 / upstage-document-parse-standard-from-20270216으로 식별한다.
+- 검증 근거: 추가 직전 WORK_STATUS 151928 bytes, SHA256 47EE91F625909C9BFAAE1BB482FED2906BD39880C915352CCE87894FFCA77B97.
+
+### 2026-12-22 — 예산·단가 무제한 기본값 코드 반영 (미커밋·미배포)
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 지시로 금액·기한 미지정을 무제한으로 처리하도록 구현하고 시험을 마쳤다. 작업 branch claude/budget-default-unlimited(기준 afa938c), 아직 커밋하지 않았다. 다음 작업은 PR·병합과 운영 배포(신산님 승인 대상)다.
+- 변경: migration 0021_unlimited_budget_default로 bridge_tenant_budgets.limit_micros와 bridge_price_rules.valid_until을 NULL 허용으로 바꿨다. NULL은 각각 무제한과 종료일 없음이다. 한도를 정한 tenant의 초과 거절과 blocked 거절은 유지한다.
+- 새 연결: 예산 행이 없는 tenant도 견적을 받으며, 첫 유효 서명 ticket 접수 때 ticket의 organization/project에 묶인 무제한 행을 자동 등록한다. 이후 다른 organization/project의 ticket은 거절한다. 견적만으로는 등록하지 않는다. 단가 행은 비용 기록에 필요하므로 여전히 필수다.
+- 검증: 구현 전 14 FAIL 확인 후 구현. 전체 pytest 742 PASS/6 SKIP/0 FAIL(WSL Python 3.12, 격리 PostgreSQL 16), Ruff PASS, 지정 mypy 91 PASS. SKIP은 packaging E2E 4건과 PowerShell 미설치 2건이다. 운영 DB 앱 역할의 INSERT 권한은 읽기 조회로 확인했다.
+- 배포 주의: 운영 schema는 0020이며 배포 때 백업 후 0021 적용이 필요하다. 이전 Control 이미지는 0020을 요구하므로 되돌리려면 schema downgrade가 필요하고, NULL 값이 있으면 downgrade가 중단되므로 먼저 명시 값을 넣어야 한다. 운영의 기존 큰 한도 값과 9999년 종료일은 새 코드에서도 그대로 동작한다.
+- 검증 근거: 추가 직전 WORK_STATUS 153989 bytes, SHA256 C931BE51D261ADF246BE84BA8F76570F85576EBBDF3F55FE7B932CB6D4310C2C.
