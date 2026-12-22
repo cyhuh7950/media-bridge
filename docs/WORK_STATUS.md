@@ -744,3 +744,9 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 담당 어울(Codex). 신산님이 ysna-server에서 Media Bridge 미사용 확정 및 필요성 확인 후 전량 삭제 지시. 설치 서비스 enabled=false, Eoul relay inactive/disabled, 관련 실행·포트·컨테이너/mount 참조 0, local assets 파일 0, shared-db 내 media_bridge 이름의 DB 없음 확인. 과거 ysna active snapshot 3의 ID가 이관된 sinsan 운영 DB에 동일하게 존재함을 확인. sinsan Control/Data 0666bdc healthy, snapshot 12 및 보정 schema 0020/2건 독립 운영 상태 확인.
 - npm 전역 설치 @cyhuh/media-bridge 0.1.13 제거, 런처 및 ~/.media-bridge 설치 디렉터리(108M, 비활성 설정·Secret 포함) 제거, 미사용 Docker 볼륨 media-bridge_secret_runtime 및 media-bridge_snapshots 삭제. 재검사 결과 설치 경로·이름 관련 Docker 이미지/컨테이너/볼륨 0개. Eoul 소유 비활성 relay 및 타 프로젝트 구성·이력 보존. Secret 원문·해시 값 미출력.
 - ysna shared-db/NPM running, sinsan Control/Data healthy, 역사 snapshot 3 및 보정 2건 보존, 공개 Control 200/비인증 Gateway 401 확인. 운영 DB/설정·재시작·공급자 호출 0건.
+
+### 2026-12-22 — WSL-server 설치형 런타임·Docker 복구 의존성 확인
+
+- 담당 어울(Codex). 신산님 지시로 WSL-server(SINSAN, daon)의 설치형 runtime 및 Secret·Docker 볼륨 필요성 조사. 현재 설치형 Media Bridge 실행 프로세스가 127.0.0.1:8642에서 응답 200, 활성 Eoul relay의 172.17.0.1:8642가 해당 설치형 runtime으로 연결되고 200 응답하는 것을 확인. service.json의 enabled=false와 별개로 실제 프로세스가 존재한다. 현재 설치형 패키지 0.1.13, 설정, Secret 및 직전 runtime.previous(79M) 보존.
+- 신산님이 기존 WSL 배포형 주소 http://172.27.253.53:18642 를 사용한다고 정정했다. 기존 기록상 Docker Control의 18642→8081 매핑이며 현재 포트 리스너·Media Bridge 컨테이너·이미지가 없어 HTTP 연결 불가 상태다. WSL의 과거 Docker snapshot 1은 sinsan 운영 DB에서 동일 ID 부재 확인. 따라서 WSL 별도 DB 볼륨(64M, PG18), snapshot 및 assets 볼륨, 과거 checkout 2ddfafaa와 .env·Secret 6개를 18642 복구 의존성으로 보존한다. 복구 필요 상태는 사용자에게 보고했으며 재배포나 DB migration은 이번 정리 범위에서 수행하지 않았다.
+- 미사용이고 활성 실행·mount·설정 참조가 없는 2026-09-06의 오래된 설치형 백업 runtime/bin.backup-before-0.1.15(108M)를 삭제했다. 설치 디렉터리 295M→187M. 삭제 후 8642 및 relay HTTP 200, relay active, 3개 별도 Docker 볼륨 보존 확인. 키 원문·해시 값 출력 및 운영 재시작/DB 변경 0건.
