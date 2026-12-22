@@ -750,3 +750,8 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 담당 어울(Codex). 신산님 지시로 WSL-server(SINSAN, daon)의 설치형 runtime 및 Secret·Docker 볼륨 필요성 조사. 현재 설치형 Media Bridge 실행 프로세스가 127.0.0.1:8642에서 응답 200, 활성 Eoul relay의 172.17.0.1:8642가 해당 설치형 runtime으로 연결되고 200 응답하는 것을 확인. service.json의 enabled=false와 별개로 실제 프로세스가 존재한다. 현재 설치형 패키지 0.1.13, 설정, Secret 및 직전 runtime.previous(79M) 보존.
 - 신산님이 기존 WSL 배포형 주소 http://172.27.253.53:18642 를 사용한다고 정정했다. 기존 기록상 Docker Control의 18642→8081 매핑이며 현재 포트 리스너·Media Bridge 컨테이너·이미지가 없어 HTTP 연결 불가 상태다. WSL의 과거 Docker snapshot 1은 sinsan 운영 DB에서 동일 ID 부재 확인. 따라서 WSL 별도 DB 볼륨(64M, PG18), snapshot 및 assets 볼륨, 과거 checkout 2ddfafaa와 .env·Secret 6개를 18642 복구 의존성으로 보존한다. 복구 필요 상태는 사용자에게 보고했으며 재배포나 DB migration은 이번 정리 범위에서 수행하지 않았다.
 - 미사용이고 활성 실행·mount·설정 참조가 없는 2026-09-06의 오래된 설치형 백업 runtime/bin.backup-before-0.1.15(108M)를 삭제했다. 설치 디렉터리 295M→187M. 삭제 후 8642 및 relay HTTP 200, relay active, 3개 별도 Docker 볼륨 보존 확인. 키 원문·해시 값 출력 및 운영 재시작/DB 변경 0건.
+
+### 2026-12-22 — WSL 배포형 Media Bridge 18642 폐기
+
+- 담당 어울(Codex). 신산님이 18642 복구를 취소한 뒤 해당 배포형이 필요 없다고 확정했다. 이전 복구 보존 판정을 최신 직접 지시에 따라 변경한다. WSL-server(SINSAN, daon)의 미사용 checkout 2ddfafaa는 clean이며 원격 보존 tag archive/gateway-private-http-diagnostics-20261027로 소스 이력 확보. 실제 컨테이너·mount·실행·서비스 참조 부재 확인.
+- 기존 배포 경로 /home/daon/deploy/media-bridge(20M, .env와 과거 Secret 6개 포함) 및 Docker 볼륨 media-bridge_assets, media-bridge_database(64M, 별도 PG18), media-bridge_snapshots(8K)를 삭제했다. 배포형 고유 데이터는 폐기 대상이며 sinsan DB를 변경하지 않았다. 삭제 후 WSL Media Bridge 관련 Docker 이미지/컨테이너/볼륨 0개 확인. 설치형 8642 및 해당 Secret과 직전 복귀 런타임은 계속 사용되므로 보존했다. 설치형 127.0.0.1:8642 및 relay 172.17.0.1:8642 HTTP 200, relay active 확인. 신규 모델 호출·서비스 재시작·타 프로젝트 변경 없음.
