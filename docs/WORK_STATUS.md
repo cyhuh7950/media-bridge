@@ -875,3 +875,15 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 다음 순서: (1) 신산님이 관리 화면에서 anthropic-vision 기준 모델을 claude-3-5-sonnet에서 claude-haiku-5-5로 변경. Gateway는 시작할 때 모델을 읽으므로 변경 후 Data 재시작이 필요하다. (2) 단가와 변환 경로 설정안 승인·적용. (3) 처리 지역 표시 KR을 Eoul과 함께 정리. (4) 실제 사진 확인.
 - 복귀: compose.sinsan.yaml과 photo-description-8dbbfb9/compose.u12-accounting.yaml로 두 서비스를 다시 올린다. 이전 이미지 0.1.0-sinsan-8dbbfb9는 서버에 남아 있다.
 - 검증 근거: 추가 직전 WORK_STATUS 169036 bytes, SHA256 501548E60605B614A363D3DCF420BE03F38CFC3F5C8E4FC087AB4E0BCFF07D05. 현재 설정 anthropic-vision-bc407da/compose.u12-accounting.yaml.
+
+### 2026-12-22 — Anthropic 사진 설명 준비 작업 완료 (아직 켜지 않음)
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인으로 시험 호출, 단가 등록, Data 재시작을 마쳤다. 변환 경로는 글자 읽기만 연결된 상태라 Eoul 이미지는 Anthropic으로 가지 않는다. Eoul 4단계 시험 binding이 오면 그 대조가 우선이다.
+- 시험 호출: 저장된 키로 합성 그림 1장을 보내 성공했다. claude-haiku-5-5, 1.9초, 입력 1,493/출력 261토큰(약 0.0003달러). 설명 내용도 그림과 맞았다. Gateway 정산 밖의 직접 호출이라 정산 기록에는 없다.
+- 단가: version anthropic-claude-haiku-5-5-standard, 100만 토큰당 입력 0.10/출력 0.50달러, 이미지 1장당 최대 10,000/1,024토큰, 종료일 없음. 1장 예약액 1,512µ$. 기존 단가 9행, 예산, 경로, attempt 5건은 전후 동일.
+- 재시작: 2026-12-22T11:32:39Z, Data만. healthy, 오류 로그 0, AnthropicVisionBackend와 claude-haiku-5-5를 읽었고 분석 profile은 document다.
+- 미검증: 실제 사진의 품질·시간, Gateway를 거친 사진 설명과 정산.
+- 다음 순서: Eoul 4단계 시험 후 처리 지역 표시 KR→GLOBAL을 양쪽 동시에 변경, 신산님이 Solar Vision에 anthropic-vision을 추가(글자 읽기가 첫 번째)하고 발행, 실제 사진 확인. 각 운영 변경은 승인 후 진행한다.
+- 복구: 단가는 위 version의 2행으로 식별한다.
+- 검증 근거: 추가 직전 WORK_STATUS 170774 bytes, SHA256 60CB6F3E50ACDF70F765EE653C88F38026E8F71AAEBA5753F4FACFCCC4039DDD.
+- Eoul 협의: 신산님 지시로 처리 지역 표시 KR→GLOBAL 동시 변경, 이미지마다 [OCR, VISION] 견적(1장 예약 상한 6,512µ$) 수용 여부, 4단계 시험 값의 예상 시점을 묻는 요청을 전달했다. 회신 대기 중이며 양쪽 설정은 바꾸지 않았다.
