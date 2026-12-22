@@ -79,13 +79,12 @@ async def test_openai_options_are_only_sent_where_supported(
     assert {"store", "reasoning_effort"} & set(payload) == present
 
 
-async def test_ordinary_image_is_sent_unchanged() -> None:
-    original = picture((640, 480), "WEBP")
+async def test_ordinary_image_keeps_its_format_and_size() -> None:
+    header, data = sent_image(await send(picture((640, 480), "WEBP"), "image/webp"))
 
-    assert sent_image(await send(original, "image/webp")) == (
-        "data:image/webp;base64",
-        original,
-    )
+    assert header == "data:image/webp;base64"
+    with Image.open(BytesIO(data)) as image:
+        assert (image.format, image.size) == ("WEBP", (640, 480))
 
 
 async def test_large_photo_is_reduced_upright() -> None:

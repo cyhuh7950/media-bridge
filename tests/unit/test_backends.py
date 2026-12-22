@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,10 @@ from media_bridge.backends import (
     load_secret,
 )
 from media_bridge.llm_backends import build_llm_backend
+
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
 
 
 @pytest.mark.parametrize(
@@ -453,7 +458,7 @@ async def test_vision_backend_extracts_description(monkeypatch: pytest.MonkeyPat
             client=client,
         )
         result = await backend.describe(
-            data=b"image-bytes",
+            data=PNG,
             mime_type="image/png",
             profile="error_screenshot",
         )
@@ -484,7 +489,7 @@ async def test_vision_429_distinguishes_billing_from_throttling(
             endpoint="https://api.openai.com/v1/chat/completions", model="gpt-4o-mini",
             api_key_env="TEST_VISION_KEY", client=client,
         )
-        result = await backend.describe(data=b"image", mime_type="image/png", profile="document")
+        result = await backend.describe(data=PNG, mime_type="image/png", profile="document")
     assert result.status is BackendStatus.FAILURE
     assert result.error_code == expected_code
     assert result.evidence is not None
