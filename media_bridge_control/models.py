@@ -391,7 +391,8 @@ class BridgePriceRule(Base):
     rate_denominator: Mapped[int] = mapped_column(BigInteger)
     max_quantity: Mapped[int] = mapped_column(BigInteger)
     valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    valid_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # No end date means the price stays current.
+    valid_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class BridgeTenantBudget(Base):
@@ -403,7 +404,8 @@ class BridgeTenantBudget(Base):
     tenant_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     organization_id: Mapped[str | None] = mapped_column(String(64))
     project_id: Mapped[str | None] = mapped_column(String(64))
-    limit_micros: Mapped[int] = mapped_column(BigInteger)
+    # No limit means unlimited; a limit is optional and set only on request.
+    limit_micros: Mapped[int | None] = mapped_column(BigInteger)
     held_micros: Mapped[int] = mapped_column(BigInteger, default=0)
     spent_micros: Mapped[int] = mapped_column(BigInteger, default=0)
     blocked: Mapped[bool] = mapped_column(Boolean, default=False)

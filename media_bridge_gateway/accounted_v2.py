@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 
 from media_bridge.accounting_v1 import (
     AccountingBinding,
@@ -30,7 +31,6 @@ from media_bridge_control.models import (
     BridgeAccountingCorrection,
     BridgeBudgetAllocation,
     BridgeConversionRequest,
-    BridgePriceRule,
     BridgeProviderAttempt,
     BridgeTenantBudget,
     BridgeUsageEvent,
@@ -38,6 +38,8 @@ from media_bridge_control.models import (
 from media_bridge_gateway.provider_accounting import (
     ProviderRequestContext,
     current_provider_request,
+    current_rates,
+    exceeds_limit,
     price_stage,
 )
 
@@ -120,23 +122,14 @@ class AccountedV2Service:
         now = datetime.now(UTC)
         with self._database.session() as session:
             budget = session.get(BridgeTenantBudget, tenant_id)
-            if budget is None or budget.blocked:
+            if budget is not None and budget.blocked:
                 raise ValueError("accounting budget unavailable")
             stages = []
             for stage, provider, model in self._price_providers(analysis_profile):
-                rates = list(
-                    session.scalars(
-                        select(BridgePriceRule).where(
-                            BridgePriceRule.provider_id == provider,
-                            BridgePriceRule.model_id == model,
-                            BridgePriceRule.valid_from <= now,
-                            BridgePriceRule.valid_until > now,
-                        )
-                    )
-                )
+                rates = current_rates(session, provider, model, now)
                 stages.append(price_stage(rates, stage, provider, model))
             cap = sum(stage["reserved_micros"] for stage in stages)
-            if budget.spent_micros + budget.held_micros + cap > budget.limit_micros:
+            if budget is not None and exceeds_limit(budget, cap):
                 raise ValueError("accounting budget exceeded")
         stamp = _now_ms()
         quote = AccountingQuote(
@@ -161,6 +154,17 @@ class AccountedV2Service:
     ) -> tuple[UUID, bool]:
         binding_digest = accounting_digest(quote.binding.model_dump(mode="json"))
         with self._database.session() as session:
+            # The first signed ticket registers an unlimited budget bound to its project.
+            # A rejected claim rolls this back.
+            session.execute(
+                insert(BridgeTenantBudget)
+                .values(
+                    tenant_id=ticket.tenant_id,
+                    organization_id=ticket.organization_id,
+                    project_id=ticket.project_id,
+                )
+                .on_conflict_do_nothing(index_elements=["tenant_id"])
+            )
             budget = session.get(BridgeTenantBudget, ticket.tenant_id, with_for_update=True)
             if (
                 budget is None
@@ -181,25 +185,12 @@ class AccountedV2Service:
                 ):
                     raise ValueError("accounting binding conflict")
                 return previous.id, False
-            if (
-                budget.blocked
-                or budget.spent_micros + budget.held_micros + ticket.cap_micros
-                > budget.limit_micros
-            ):
+            if budget.blocked or exceeds_limit(budget, ticket.cap_micros):
                 raise ValueError("accounting budget exceeded")
             now = datetime.now(UTC)
             current_stages = []
             for stage, provider, model in self._price_providers(analysis_profile):
-                rates = list(
-                    session.scalars(
-                        select(BridgePriceRule).where(
-                            BridgePriceRule.provider_id == provider,
-                            BridgePriceRule.model_id == model,
-                            BridgePriceRule.valid_from <= now,
-                            BridgePriceRule.valid_until > now,
-                        )
-                    )
-                )
+                rates = current_rates(session, provider, model, now)
                 current_stages.append(price_stage(rates, stage, provider, model))
             if current_stages != quote.price_stages:
                 raise ValueError("quoted price or analysis route no longer valid")

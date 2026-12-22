@@ -10,8 +10,9 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
 
 from media_bridge.backends import (
     BackendStatus,
@@ -59,6 +60,28 @@ class AttemptReservation:
 
 def _cost(quantity: int, numerator: int, denominator: int) -> int:
     return (quantity * numerator + denominator - 1) // denominator
+
+
+def current_rates(
+    session: Session, provider_id: str, model_id: str, now: datetime
+) -> list[BridgePriceRule]:
+    return list(
+        session.scalars(
+            select(BridgePriceRule).where(
+                BridgePriceRule.provider_id == provider_id,
+                BridgePriceRule.model_id == model_id,
+                BridgePriceRule.valid_from <= now,
+                or_(BridgePriceRule.valid_until.is_(None), BridgePriceRule.valid_until > now),
+            )
+        )
+    )
+
+
+def exceeds_limit(budget: BridgeTenantBudget, amount_micros: int) -> bool:
+    return (
+        budget.limit_micros is not None
+        and budget.spent_micros + budget.held_micros + amount_micros > budget.limit_micros
+    )
 
 
 def price_stage(
@@ -124,16 +147,7 @@ class ProviderAttemptWriter:
             reserved = 0
             if budget is not None:
                 now = datetime.now(UTC)
-                rates = list(
-                    session.scalars(
-                        select(BridgePriceRule).where(
-                            BridgePriceRule.provider_id == provider_id,
-                            BridgePriceRule.model_id == model_id,
-                            BridgePriceRule.valid_from <= now,
-                            BridgePriceRule.valid_until > now,
-                        )
-                    )
-                )
+                rates = current_rates(session, provider_id, model_id, now)
                 expected = {"pages"} if stage == "OCR" else {"input_tokens", "output_tokens"}
                 if (
                     len(rates) != len(expected)
@@ -145,10 +159,7 @@ class ProviderAttemptWriter:
                     _cost(rate.max_quantity, rate.rate_numerator, rate.rate_denominator)
                     for rate in rates
                 )
-                if budget.blocked or (
-                    claim is None
-                    and budget.held_micros + budget.spent_micros + reserved > budget.limit_micros
-                ):
+                if budget.blocked or (claim is None and exceeds_limit(budget, reserved)):
                     raise ValueError("provider conversion budget exceeded")
                 if claim is not None:
                     expected_stage = price_stage(rates, stage, provider_id, model_id)
