@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import logging
@@ -14,6 +15,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 from sqlalchemy import select
 
+from media_bridge.backends import image_without_metadata
 from media_bridge_control.db import Database
 from media_bridge_control.gateway_client import GatewayClient, GatewayClientError
 from media_bridge_control.models import Provider, RoutingProfile
@@ -159,10 +161,13 @@ class TestLabService:
         data: bytes,
         request: TestLabPreviewRequest,
     ) -> str:
+        mime_type: str = request.declared_mime
+        if mime_type.startswith("image/"):
+            data, mime_type = await asyncio.to_thread(image_without_metadata, data)
         response = await client.post(
             provider.endpoint,
             headers={"Authorization": f"Bearer {key}"},
-            files={"document": (request.filename or "media", data, request.declared_mime)},
+            files={"document": (request.filename or "media", data, mime_type)},
             data={
                 "ocr": "force",
                 "model": provider.model_id or "document-parse",

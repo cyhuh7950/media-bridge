@@ -1,9 +1,11 @@
-"""Photos leave for a description provider without location or other metadata."""
+"""Photos leave for conversion providers without location or other metadata."""
 
 from __future__ import annotations
 
 import base64
 import json
+import time
+from email import message_from_bytes
 from io import BytesIO
 from typing import Any
 
@@ -15,7 +17,9 @@ from PIL.PngImagePlugin import PngInfo
 from media_bridge.backends import (
     AnthropicVisionBackend,
     BackendStatus,
+    OcrResult,
     OpenAICompatibleVisionBackend,
+    UpstageOcrBackend,
     VisionResult,
 )
 
@@ -88,6 +92,29 @@ async def send(
     return result, sent
 
 
+async def send_ocr(data: bytes, mime_type: str) -> tuple[OcrResult, list[tuple[str, bytes]]]:
+    sent: list[tuple[str, bytes]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        header = b"Content-Type: " + request.headers["content-type"].encode() + b"\r\n\r\n"
+        for part in message_from_bytes(header + request.content).walk():
+            if part.get_param("name", header="content-disposition") == "document":
+                body = part.get_payload(decode=True)
+                assert isinstance(body, bytes)
+                sent.append((part.get_content_type(), body))
+        return httpx.Response(200, json={"text": "Invoice"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        backend = UpstageOcrBackend(
+            endpoint="https://ocr.example/v1",
+            api_key_env=None,
+            credential_loader=lambda: "synthetic",
+            client=client,
+        )
+        result = await backend.extract(data=data, mime_type=mime_type, filename=None)
+    return result, sent
+
+
 def assert_clean(data: bytes) -> None:
     for marker in (SECRET, b"Exif", b"EXIF", b"eXIf", b"xmpmeta", b"tEXt", b"GPS"):
         assert marker not in data
@@ -113,6 +140,46 @@ async def test_location_never_reaches_the_provider(
     assert_clean(data)
     with Image.open(BytesIO(data)) as image:
         assert image.get_format_mimetype() == mime_type
+
+
+@pytest.mark.parametrize("image_format", ["JPEG", "PNG", "WEBP"])
+async def test_location_never_reaches_the_ocr_provider(image_format: str) -> None:
+    original = encode(scene((2100, 1400)), image_format, orientation=6)
+    assert SECRET in original
+
+    result, [(mime_type, data)] = await send_ocr(original, f"image/{image_format.lower()}")
+
+    assert (result.status, result.text) == (BackendStatus.SUCCESS, "Invoice")
+    assert_clean(data)
+    with Image.open(BytesIO(data)) as image:
+        assert image.get_format_mimetype() == mime_type
+        # Text is read from the full size picture, turned upright.
+        assert (image.format, image.size) == (image_format, (1400, 2100))
+
+
+async def test_pdf_reaches_the_ocr_provider_unchanged() -> None:
+    _, sent = await send_ocr(b"%PDF-1.7 synthetic", "application/pdf")
+
+    assert sent == [("application/pdf", b"%PDF-1.7 synthetic")]
+
+
+@pytest.mark.parametrize("data", [b"not an image", b"%PDF-1.7 synthetic"])
+async def test_unreadable_image_is_not_sent_to_the_ocr_provider(data: bytes) -> None:
+    result, sent = await send_ocr(data, "image/png")
+
+    assert (result.status, result.error_code) == (BackendStatus.FAILURE, "invalid_image")
+    assert result.evidence is None
+    assert sent == []
+
+
+async def test_large_webp_does_not_hold_up_the_request() -> None:
+    original = encode(scene((4000, 3000)), "WEBP")
+    started = time.process_time()
+
+    await send_ocr(original, "image/webp")
+
+    # The default lossless settings need more than 20 seconds of work here.
+    assert time.process_time() - started < 10
 
 
 @pytest.mark.parametrize("image_format", ["PNG", "WEBP"])
