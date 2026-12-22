@@ -733,3 +733,8 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 담당 어울(Codex). 신산님 지시로 sinsan-server Media Bridge 17개 이미지 및 배포 디렉터리 조사. origin/main에 포함된 이전 revision, 정확한 image ID/동일 저장소 digest 별칭, 전체 running/stopped container 참조 부재를 확인하여 구버전 이미지 13개 삭제했다. 현재 Control/Data 0666bdc와 직전 복구 이미지(Control 3b00750, Data 9f4de3f) 총 4개 보존. 보정 이후 schema 0020에서 과거 Control을 직접 재시작하는 복구는 호환성 검토 필요하며 발행된 보정 테이블 downgrade 금지.
 - 미참조 후보 디렉터리 6개, 전송 tar 5개, 현재/복귀/회계 디렉터리 내부 재현 가능한 소스·빌드 항목 50개 및 /tmp 빌드 로그 2개 삭제. 현재 Compose overlay와 직전 overlay, 기존 rollback 구성, 운영 Data에서 직접 참조하는 u12-candidate-3b00750/accounting(키 원문 미열람), 이전 DB 백업 및 최신 schema 적용 전 백업 보존. 배포 경로의 임시 tar/build.log 0개. 디스크 사용량 표시 68G→65G, 여유 29G→33G(반올림).
 - 정리 후 두 Compose의 이미지 해석, Control/Data healthy, snapshot 12 document, schema 0020 및 서명 보정 2건, timeout 80/115초, Control 200 및 비인증 Gateway 401 재확인. 최신 DB 백업 pg_restore 목록 검증 PASS. 운영 변경·재시작·공급자 호출 0건. 타 프로젝트 이미지/볼륨 제외.
+
+### 2026-12-22 — ysna-server 이전 Media Bridge 산출물 정리
+
+- 담당 어울(Codex). 신산님 지시로 ysna-server(ubuntu)에 남은 구배포 확인. Media Bridge 명명 Docker 이미지 및 컨테이너 0개, 별도 배포 체크아웃 없음. 설치형 런타임 구버전 runtime-bfb6dc7, runtime-69f7f84, runtime-32d5b91, runtime-556f538 4개 및 이전 QA의 test.png 삭제. 현재 런처/설정/서비스/프로세스/mount 참조 부재와 credential·지속 데이터 부재를 확인했다. 설치 디렉터리 457M→108M(약 349MiB 정리); 설치형 package 0.1.13 및 검증된 runtime, 설정, 자산, Secret 보존.
+- media-bridge_secret_runtime(36K, 기존 서명·공급자·DB Secret) 및 media-bridge_snapshots(8K, 이전 서명 snapshot) 볼륨은 복구 자료로 보존했다. proxy 이전 설정, Codex 대화/세션, Eoul 관련 구성 및 solar-error-analyzer의 dirty worktree는 각각 복구 또는 별도 작업 자료로 보존했다. 기존 설치형 실행 및 relay는 비활성 상태 확인. ysna shared-db/NPM running, sinsan 운영 Data/Control healthy 재확인. 운영 배포·재기동·DB·원장 변경 없음.
