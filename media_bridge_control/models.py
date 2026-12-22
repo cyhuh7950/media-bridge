@@ -475,3 +475,14 @@ class BridgeAccountedRequest(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     receipt: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BridgeAccountingCorrection(Base):
+    __tablename__ = "bridge_accounting_corrections"
+
+    attempt_id: Mapped[UUID] = mapped_column(
+        ForeignKey("bridge_provider_attempts.id"), primary_key=True
+    )
+    claim_id: Mapped[UUID] = mapped_column(ForeignKey("bridge_accounted_requests.id"))
+    envelope: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

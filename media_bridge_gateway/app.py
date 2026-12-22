@@ -791,8 +791,18 @@ def build_gateway_app(
         except Exception:
             return {"state": "ACCOUNTING_REJECTED", "receipt": None}
 
+    async def get_accounting_corrections(idempotency_digest: str) -> dict[str, Any]:
+        try:
+            tenant, _revision, _profile = accounting_context()
+            assert accounting is not None
+            return await asyncio.to_thread(accounting.corrections, idempotency_digest, tenant)
+        except Exception:
+            return {"state": "ACCOUNTING_REJECTED", "corrections": []}
+
     tools = (
-        AccountingTools(quote_accounting, prepare_accounted, get_accounting_receipt)
+        AccountingTools(
+            quote_accounting, prepare_accounted, get_accounting_receipt, get_accounting_corrections
+        )
         if accounting else None
     )
     v2_server = build_mcp_v2_server(prepare_v2, tenant_provider=_tenant_provider, accounting=tools)

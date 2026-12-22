@@ -35,6 +35,7 @@ SUPPORTED_REVISIONS = frozenset(
         "0017_bridge_attempt_accounting",
         "0018_bridge_accounted_requests",
         "0019_accounted_receipt_recovery",
+        "0020_vision_hold_corrections",
     }
 )
 
@@ -69,6 +70,7 @@ def run_migration(
         "0017_bridge_attempt_accounting",
         "0018_bridge_accounted_requests",
         "0019_accounted_receipt_recovery",
+        "0020_vision_hold_corrections",
     }:
         raise MigrationError("schema_revision_unsupported")
     if current_revision == "0005_routing_profiles" and target_revision not in {
@@ -87,6 +89,7 @@ def run_migration(
         "0017_bridge_attempt_accounting",
         "0018_bridge_accounted_requests",
         "0019_accounted_receipt_recovery",
+        "0020_vision_hold_corrections",
     }:
         raise MigrationError("schema_revision_unsupported")
     if current_revision == "0004_managed_provider_catalog" and target_revision not in {
@@ -106,6 +109,7 @@ def run_migration(
         "0017_bridge_attempt_accounting",
         "0018_bridge_accounted_requests",
         "0019_accounted_receipt_recovery",
+        "0020_vision_hold_corrections",
     }:
         raise MigrationError("schema_revision_unsupported")
     if current_revision == "0003_deployment_auth" and target_revision not in {
@@ -126,6 +130,7 @@ def run_migration(
         "0017_bridge_attempt_accounting",
         "0018_bridge_accounted_requests",
         "0019_accounted_receipt_recovery",
+        "0020_vision_hold_corrections",
     }:
         raise MigrationError("schema_revision_unsupported")
     if not apply:
@@ -171,11 +176,11 @@ def apply_database_migration(*, database_url: str, alembic_ini: Path, apply: boo
 
     result = run_migration(
         current_revision=current,
-        target_revision="0019_accounted_receipt_recovery",
+        target_revision="0020_vision_hold_corrections",
         apply=apply,
         upgrade=upgrade,
     )
-    if apply and current_revision(database_url) != "0019_accounted_receipt_recovery":
+    if apply and current_revision(database_url) != "0020_vision_hold_corrections":
         raise MigrationError("migration_verification_failed")
     return result
 
