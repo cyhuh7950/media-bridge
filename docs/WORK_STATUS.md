@@ -865,3 +865,13 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 미검증: 실제 Anthropic 호출, 키의 유효성과 잔액, 설명 품질·시간·비용.
 - 다음 순서: 모델 변경(신산님), 병합·배포 승인, 단가와 경로 설정안 승인·적용, 처리 지역 표시 KR을 Eoul과 함께 정리, 실제 사진 확인.
 - 검증 근거: 추가 직전 WORK_STATUS 167310 bytes, SHA256 F55CEB7E32D111C77103E208EF8EE5B5834AB75D50A8E8FAC8324BE9203BCA9A. 상세는 docs/superpowers/specs/2026-12-22-photo-audio-conversion-proposal.md §11.
+
+### 2026-12-22 — Anthropic 사진 설명 연결 배포 완료
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인으로 PR #45를 병합(main bc407da)하고 Control·Data를 0.1.0-sinsan-bc407da로 교체했다. 사진 설명은 아직 켜지지 않았다. 변환 경로가 글자 읽기만 연결된 상태이기 때문이다. Eoul 4단계 시험 binding이 오면 그 대조가 우선이다.
+- 배포: 2026-12-22T11:27:23Z. 이미지 Control de19df76f2d8, Data 78a258fd284d. 바뀐 설정은 이미지 태그 두 줄뿐이다. DB 구조와 데이터는 변경하지 않았다.
+- 확인: 두 서비스 healthy, 교체 전후 DB 상태 동일, 진행 중 요청 0건, 오류 로그 0건, 로그인 화면 200. 이미지 안에서 외부 연결 없이 Anthropic 요청 형식과 4000x3000 사진의 2048x1536 축소를 확인했다. schema_digest는 그대로다.
+- 미검증: 실제 Anthropic 호출, 키의 유효성과 잔액, 설명 품질·시간·비용.
+- 다음 순서: (1) 신산님이 관리 화면에서 anthropic-vision 기준 모델을 claude-3-5-sonnet에서 claude-haiku-5-5로 변경. Gateway는 시작할 때 모델을 읽으므로 변경 후 Data 재시작이 필요하다. (2) 단가와 변환 경로 설정안 승인·적용. (3) 처리 지역 표시 KR을 Eoul과 함께 정리. (4) 실제 사진 확인.
+- 복귀: compose.sinsan.yaml과 photo-description-8dbbfb9/compose.u12-accounting.yaml로 두 서비스를 다시 올린다. 이전 이미지 0.1.0-sinsan-8dbbfb9는 서버에 남아 있다.
+- 검증 근거: 추가 직전 WORK_STATUS 169036 bytes, SHA256 501548E60605B614A363D3DCF420BE03F38CFC3F5C8E4FC087AB4E0BCFF07D05. 현재 설정 anthropic-vision-bc407da/compose.u12-accounting.yaml.
