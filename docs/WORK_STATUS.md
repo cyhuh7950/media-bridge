@@ -816,3 +816,12 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 근거: Upstage 공식 문서 https://console.upstage.ai/docs/capabilities/parse/input-requirements 기준 동기 API는 JPEG·PNG·WebP 지원, 100MB, 2억 화소. GIF는 목록에 없다.
 - 검증: 구현 전 10 FAIL 확인 후 구현. 전체 pytest 754 PASS/6 SKIP/0 FAIL, Ruff PASS, mypy 91 PASS. 31 MiB 이미지 1장 처리 시 메모리 최대 511MB(시험 클라이언트 포함, 시작 108MB). 실제 Upstage 호출은 하지 않았다.
 - 검증 근거: 추가 직전 WORK_STATUS 157919 bytes, SHA256 34EDD981152AC97B91C4C915D3505D727D27B5ADF2D480F5CD76E35A73712506.
+
+### 2026-12-22 — interop v2 이미지 제한 해제 운영 배포
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인으로 PR #39를 main 929a786으로 병합하고 sinsan-server Control/Data를 교체했다(완료 09:07:20Z). 남은 작업은 Eoul을 거친 실제 이미지 변환·정산 대조와 Claude Desktop 화면 검수이며, Eoul이 새 범위를 보낼지는 신산님 결정이다.
+- 배포: 병합 main 소스로 이미지 0.1.0-sinsan-929a786을 빌드(Control c19b0f15bc86, Data 06f30b456f6e). Compose 차이는 두 image 항목뿐이고 schema는 0021 그대로다. 두 서비스 healthy, 재시작 0, revision label 929a786.
+- 데이터 보존: 배포 전후 예산 3행·단가 9행 해시, attempt 5·접수 3·보정 2건 일치, 진행 중 attempt 0. DB 변경이 없어 새 백업은 만들지 않았다.
+- 외부 확인: Control 200, Gateway 비인증 401. 47 MB 요청이 프록시를 통과해 Gateway의 401을 받았다(413 아님). 운영 컨테이너에서 PNG·JPEG·WebP·GIF 판독과 schema_digest 65c14b1d를 확인했다. 인증된 요청과 유료 공급자 호출은 하지 않아 실제 변환과 여러 장 정산은 운영에서 미검증이다.
+- 복귀: compose.sinsan.yaml과 unlimited-budget-773a7a3/compose.u12-accounting.yaml(이미지 773a7a3)로 Control/Data를 기동한다. schema 변경은 필요 없다. 현재 overlay는 image-limits-929a786/compose.u12-accounting.yaml이다.
+- 검증 근거: 추가 직전 WORK_STATUS 160245 bytes, SHA256 0B74FA0033DA25938C5686A510D298AF3DDCB38919808CB290C4A9242C7FD65B.
