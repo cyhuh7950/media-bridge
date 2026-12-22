@@ -43,7 +43,7 @@ _CATALOG: tuple[ProviderCatalogEntry, ...] = (
         ("image", "pdf"),
         "https://api.openai.com/v1/chat/completions",
         "OPENAI_API_KEY",
-        "gpt-4o",
+        "gpt-6-luna",
     ),
     ProviderCatalogEntry(
         "anthropic-vision",

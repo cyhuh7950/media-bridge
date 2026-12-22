@@ -836,3 +836,12 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 미수정 발견: /console-static/ 아래 없는 파일의 404에도 1년 저장 헤더가 붙는다(코드 확인).
 - 제안서: docs/superpowers/specs/2026-12-22-photo-audio-conversion-proposal.md. 결정 대기 항목은 이미지의 해외 업체 전송 허용, 사진 설명 실행 방식, 음성 구현 시기다.
 - 검증 근거: 추가 직전 WORK_STATUS 161831 bytes, SHA256 78B193640233CF5007EA3510D4B4A8D5E207B9BD3D6AEC58BB8785F92A33D3B3.
+
+### 2026-12-22 — 글자 없는 사진 설명 구현, 배포 전
+
+- 재개 요약: 담당 어울(Claude Code). 신산님이 이미지의 해외 업체(OpenAI) 전송을 허용해 모든 이미지에 글자 읽기와 사진 설명을 함께 실행하도록 구현했다. branch claude/photo-description에 커밋 전 상태로 있으며 병합·배포는 신산님 승인 대기다. Eoul 4단계 시험 binding이 오면 그 대조가 우선이다.
+- 구현: 글자 없음은 사진 설명으로 이어지고 둘 다 없을 때만 실패한다. 사진 설명이 없는 경로는 전과 같이 실패하고 외부로 보내지 않는다. 2048픽셀·8 MiB 초과 이미지는 줄여 보낸다. OpenAI 요청에 store=false, gpt-6-luna에 reasoning_effort=none을 넣는다. openai-vision 기본 모델을 gpt-6-luna로 바꿨다. DB 구조와 외부 계약은 변경하지 않았다.
+- 검증: 구현 전 단위·Gateway 시험 7 FAIL 확인. 여러 장 정산 시험은 구현 전 실패를 따로 확인하지 않았다. 전체 780 PASS/6 SKIP, Ruff PASS, mypy 91 PASS. 전체 실행 때 다른 작업으로 PC가 과부하여서 별도 프로세스 시험 2건이 10초 준비 제한을 넘겨 실패했고, 부하가 내려간 뒤 그 2건을 포함한 두 파일만 재실행해 통과했다.
+- 미검증: 실제 OpenAI 호출, 설명 품질과 시간, 실제 비용, 글자 없는 사진에 대한 Upstage의 실제 응답.
+- 배포 뒤 켜는 순서: openai-vision 공급자와 키 등록(키는 신산님이 관리 화면에서 입력), 단가 등록, 경로에 추가, 처리 지역 표시 KR을 Eoul과 함께 정리, 실제 사진 확인. 공급자와 경로를 등록하기 전에는 코드를 배포해도 이미지가 OpenAI로 가지 않는다.
+- 검증 근거: 추가 직전 WORK_STATUS 163675 bytes, SHA256 480AD549072AD26336EBAC4B8D21973D67375416B5B6201381DE312A961CD08F. 상세는 docs/superpowers/specs/2026-12-22-photo-audio-conversion-proposal.md §10.

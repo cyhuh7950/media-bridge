@@ -10,11 +10,13 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 import httpx
+from PIL import Image, ImageOps
 
 
 class BackendStatus(StrEnum):
@@ -69,6 +71,8 @@ def _provider_evidence(
     )
 
 
+_VISION_MAX_SIDE = 2048
+_VISION_MAX_BYTES = 8 * 1024 * 1024
 _OCR_METRICS = {"pages": "pages"}
 _VISION_METRICS = {"prompt_tokens": "input_tokens", "completion_tokens": "output_tokens"}
 vision_output_limit: ContextVar[int | None] = ContextVar("vision_output_limit", default=None)
@@ -191,6 +195,25 @@ def _failure_code(response: httpx.Response, payload: object = None) -> str:
             return code
         return "rate_limit"
     return "upstream_http"
+
+
+def _reduced_image(data: bytes, mime_type: str) -> tuple[bytes, str]:
+    """Shrink large photos: providers scale them down anyway, and bill the extra pixels."""
+
+    try:
+        with Image.open(BytesIO(data)) as image:
+            if max(image.size) <= _VISION_MAX_SIDE and len(data) <= _VISION_MAX_BYTES:
+                return data, mime_type
+            image.thumbnail((_VISION_MAX_SIDE, _VISION_MAX_SIDE))
+            # Re-encoding drops the orientation tag, so apply it to the pixels first.
+            upright = ImageOps.exif_transpose(image).convert("RGBA")
+    except (OSError, ValueError):
+        return data, mime_type
+    flat = Image.new("RGB", upright.size, "white")
+    flat.paste(upright, mask=upright.getchannel("A"))
+    output = BytesIO()
+    flat.save(output, format="JPEG", quality=90)
+    return output.getvalue(), "image/jpeg"
 
 
 def _chat_content(payload: object) -> str | None:
@@ -346,6 +369,7 @@ class OpenAICompatibleVisionBackend:
             )
         except (SecretConfigurationError, ValueError):
             return VisionResult(BackendStatus.FAILURE, error_code="configuration")
+        data, mime_type = await asyncio.to_thread(_reduced_image, data, mime_type)
         encoded = base64.b64encode(data).decode("ascii")
         payload: dict[str, Any] = {
             "model": self._model,
@@ -357,17 +381,28 @@ class OpenAICompatibleVisionBackend:
                             "type": "text",
                             "text": (
                                 "Describe visible information for a text-only model. "
-                                f"Use the {profile} profile and do not reproduce binary data."
+                                f"Use the {profile} profile and do not reproduce binary data. "
+                                "Text is extracted separately, so focus on the scene, objects, "
+                                "layout and charts, in at most 200 words."
                             ),
                         },
                         {
                             "type": "image_url",
-                            "image_url": {"url": f"data:{mime_type};base64,{encoded}"},
+                            "image_url": {
+                                "url": f"data:{mime_type};base64,{encoded}",
+                                "detail": "high",
+                            },
                         },
                     ],
                 }
             ],
         }
+        # Other OpenAI-compatible servers and models may reject these options.
+        if urlsplit(self._endpoint).hostname == "api.openai.com":
+            payload["store"] = False
+            if self._model.startswith("gpt-6-luna"):
+                # Reasoning is on by default and would use up the output limit.
+                payload["reasoning_effort"] = "none"
         limit = vision_output_limit.get()
         if limit is not None:
             payload["max_completion_tokens"] = limit

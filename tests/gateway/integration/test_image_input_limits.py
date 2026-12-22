@@ -12,7 +12,8 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from media_bridge.backends import BackendStatus, OcrResult
+from media_bridge.backends import BackendStatus, OcrResult, VisionResult
+from tests.gateway.helpers import FakeVision
 from tests.gateway.integration.test_mcp_v2_prepare import call_prepare, v2_request
 
 
@@ -152,3 +153,46 @@ def test_any_invalid_image_blocks_before_the_first_call(tmp_path: Path) -> None:
 
     assert result["status"] == "BLOCKED"
     assert ocr.calls == []
+
+
+class NoTextOcr:
+    async def extract(self, **_kwargs: Any) -> OcrResult:
+        return OcrResult(BackendStatus.NO_TEXT)
+
+
+class BlindVision(FakeVision):
+    async def describe(self, **_kwargs: Any) -> VisionResult:
+        self.calls += 1
+        return VisionResult(BackendStatus.SUCCESS, description="")
+
+
+def test_photo_without_text_is_described(tmp_path: Path) -> None:
+    result = call_prepare(
+        tmp_path, v2_request(assets=[asset(image_bytes("JPEG"))]), ocr=NoTextOcr()
+    )
+
+    assert result["status"] == "PREPARED"
+    assert result["sanitized_messages"][-1]["content"] == (
+        "[Image description]\nA red terminal error"
+    )
+    assert [t["kind"] for t in result["transformations"]] == ["ocr", "vision"]
+
+
+def test_image_with_neither_text_nor_description_fails(tmp_path: Path) -> None:
+    vision = BlindVision()
+
+    result = call_prepare(tmp_path, v2_request(), ocr=NoTextOcr(), vision=vision)
+
+    assert (result["status"], result["error"]["code"]) == ("FAILED", "OCR_FAILED")
+    assert vision.calls == 1
+
+
+def test_text_only_route_does_not_send_photos_to_the_vision_provider(tmp_path: Path) -> None:
+    vision = FakeVision()
+
+    result = call_prepare(
+        tmp_path, v2_request(), ocr=NoTextOcr(), vision=vision, analysis_route=True
+    )
+
+    assert (result["status"], result["error"]["code"]) == ("FAILED", "OCR_FAILED")
+    assert vision.calls == 0
