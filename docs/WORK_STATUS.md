@@ -722,3 +722,8 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - Compose 렌더링 구성 대조에서 Control 및 Data image 두 항목만 변경. Control 정상 startup migration으로 schema 0020_vision_hold_corrections 적용 후 빈 보정 테이블 확인, Data도 0666bdc 교체 완료. Control/Data healthy, 실제 revision label 동일. 운영 snapshot 12 document, 모델 80초, NPM Gateway 115초, 비인증 Gateway 401, Control 200 확인. OpenAI Vision 등록·호출 0건.
 - 신산님이 확인한 공급자 청구액 0을 근거로 기존 두 signed Vision HOLD에 운영자 서명 보정 함수로 각 19,815µ$를 적용했다. correction_id 4ce5be5aaba14857b6cc93fae155a302 및 7798e0e1a00e47d5861ee18d97254943, 합계 39,630µ$. 기존 원본 서명 및 envelope digest 불변, 사용량 UNKNOWN 유지, allocation RELEASED·retained 0·provider_billed 0·calculated None, 기존 OCR 지출 불변, RESERVE/HOLD/RELEASE 전표, 중복 실행 시 동일 보정 반환 확인. 보정 2건만 발행. 원장 직접 SQL 수정 및 공급자 호출 없음. 발행 후 보정 테이블 downgrade 금지.
 - Eoul-Gateway 담당이 Claude Code임을 신산님이 직접 정정했고 전달은 신산님이 맡으셨다. 보정 계약과 Eoul에서 할 원본 영수증 검증·별도 전표·중복 방지·두 건 release·이미지 왕복 1회 및 감사 검증 요청, 보정 발행 완료 식별자와 운영 SHA를 신산님에게 전달했다. 기존 Codex Eoul 세션에는 신산님의 대기 지시를 확인했고 추가 지시하지 않았다. Media Bridge 운영 반영 PASS, Eoul 운영 보정 및 실제 Claude Desktop 이미지 왕복/정산/감사는 담당 결과 회신 전 UNVERIFIED/INCOMPLETE.
+
+### 2026-12-22 — WSL QA 및 일시 검증 자원 정리
+
+- 신산님 지시에 따라 WSL-server(SINSAN)의 기존 3개 QA 산출물(media-bridge-document-4c96848-qa, media-bridge-document-a061799-qa, media-bridge-vision-1450444-qa), 이번 U08·U12의 /tmp 전용 mypy·pytest·venv 3개를 삭제했다. 디렉터리 합계 약 540 MiB. Git metadata 및 활성 mount/process 부재 확인. 격리 PostgreSQL 컨테이너 mb-u08-u12-resume-pg 및 전용 익명 volume 제거 확인. Windows 전송 임시 tar 2개 삭제.
+- 정리 후 WSL QA 디렉터리 0개, 이번 테스트 임시 디렉터리 0개, 기존 배포 소스 및 Eoul relay active, sinsan-server 운영 Control/Data healthy. 운영 DB와 복구 백업 보존. 향후 검증 종료 시 생성한 일시 실행 자원 및 QA 산출물 제거 여부까지 확인한다.
