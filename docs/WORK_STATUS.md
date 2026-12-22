@@ -793,3 +793,14 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 검증: 구현 전 14 FAIL 확인 후 구현. 전체 pytest 742 PASS/6 SKIP/0 FAIL(WSL Python 3.12, 격리 PostgreSQL 16), Ruff PASS, 지정 mypy 91 PASS. SKIP은 packaging E2E 4건과 PowerShell 미설치 2건이다. 운영 DB 앱 역할의 INSERT 권한은 읽기 조회로 확인했다.
 - 배포 주의: 운영 schema는 0020이며 배포 때 백업 후 0021 적용이 필요하다. 이전 Control 이미지는 0020을 요구하므로 되돌리려면 schema downgrade가 필요하고, NULL 값이 있으면 downgrade가 중단되므로 먼저 명시 값을 넣어야 한다. 운영의 기존 큰 한도 값과 9999년 종료일은 새 코드에서도 그대로 동작한다.
 - 검증 근거: 추가 직전 WORK_STATUS 153989 bytes, SHA256 C931BE51D261ADF246BE84BA8F76570F85576EBBDF3F55FE7B932CB6D4310C2C.
+
+### 2026-12-22 — 무제한 기본값 main 병합 및 운영 배포
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인으로 PR #37을 main 773a7a3으로 병합하고 sinsan-server Control/Data를 교체했다. 남은 작업은 실제 Claude Desktop 화면의 이미지 검수와 Eoul의 이미지 대화 이력 거절·Solar vision 증거 갱신 수정(Eoul 담당)이다.
+- 배포: 병합 main 소스로 이미지 0.1.0-sinsan-773a7a3을 빌드(Control a531830c26a1, Data 12a1e5397606). Compose 렌더링 차이는 두 image 항목뿐. Control startup migration으로 schema 0021_unlimited_budget_default 적용 후 Data 교체. 두 서비스 healthy, 재시작 0, revision label 773a7a3.
+- 데이터 보존: 배포 전후 예산 3행·단가 9행의 내용 해시와 attempt 5·접수 3·보정 2건 일치, 진행 중 attempt 0.
+- 외부 확인: Control 200, Gateway 비인증 /mcp/v2 및 /v1/responses 401, 모델 80초, Gateway proxy 115초. 배포 후 유료 공급자 호출은 하지 않아 실제 이미지 변환과 새 tenant 자동 등록은 운영에서 미검증이다.
+- 백업: backups/media_bridge-pre-0021-20261222T083730Z.dump, 208,395 bytes, SHA256 b5aad9c5e3ce6be10cc4436fa9a0eec49062979b403fea68bf8709dd914278b3, pg_restore 목록 검사 PASS.
+- 복귀: 새 Control 이미지로 schema를 0020으로 downgrade한 뒤 기존 hold-correction-candidate-d28fbfb/compose.u12-accounting.yaml(이미지 0666bdc)로 Control/Data를 기동한다. limit_micros나 valid_until이 NULL인 행이 있으면 먼저 명시 값을 넣어야 한다. 현재 overlay는 unlimited-budget-773a7a3/compose.u12-accounting.yaml이다.
+- 발견 사항(이번 변경과 무관, 미수정): Control 주소의 정의되지 않은 경로에 POST하면 정적 파일 처리의 405가 처리되지 않아 500을 반환한다. 해당 코드 media_bridge_control/static.py는 이번에 변경하지 않았다.
+- 검증 근거: 추가 직전 WORK_STATUS 155864 bytes, SHA256 0F2BED04548AA3CBAC0D74A73BC0FA22B819048D614E68D3F641A77955ABE6F1.
