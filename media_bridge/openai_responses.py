@@ -274,7 +274,7 @@ def normalize_responses_request(
                 isinstance(part, MediaPart) and part.media_type == "pdf"
                 for part in current_parts
             )
-            else "error_screenshot"
+            else "generic"
         )
         request = PrepareForModelRequest(
             content=content,

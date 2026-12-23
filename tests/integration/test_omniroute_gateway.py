@@ -155,7 +155,7 @@ async def test_image_nonvision_reaches_omniroute_as_text_only(
     assert "input_image" not in serialized
     assert "data:image" not in serialized
     assert "ERROR 104" in serialized
-    assert "red terminal" not in serialized
+    assert "red terminal" in serialized
     assert downstream_payloads[0]["tools"] == payload["tools"]
     record = state_store.resolve("resp_image", tenant_id="tenant-a")
     assert record.media_tainted is False

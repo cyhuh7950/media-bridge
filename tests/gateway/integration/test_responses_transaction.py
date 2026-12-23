@@ -89,6 +89,8 @@ def _transaction(
     *,
     state_store: GatewayStateStore | None = None,
     downstream: FakeDownstream | None = None,
+    ocr: Any = None,
+    vision: Any = None,
 ) -> tuple[GatewayTransaction, FakeDownstream]:
     now = datetime(2026, 8, 24, tzinfo=UTC)
     signer = GateReceiptSigner(secret=b"r" * 32, clock=lambda: now.timestamp())
@@ -106,8 +108,8 @@ def _transaction(
     gate = PreRequestGate(
         registry=registry,
         acquirer=MediaAcquirer(asset_store=AssetStore(tmp_path / "assets")),
-        ocr_backend=FakeOcr(),
-        vision_backend=FakeVision(),
+        ocr_backend=ocr or FakeOcr(),
+        vision_backend=vision or FakeVision(),
         receipt_signer=signer,
         pdf_renderer=FakePdfRenderer(),
         now=lambda: now,
@@ -225,12 +227,57 @@ async def test_product_neutral_transaction_handles_text_image_and_pdf(
         assert "input_image" not in serialized
         assert "input_file" not in serialized
         assert "ERROR 104" in serialized
-        if "input_file" in raw_payload:
-            assert "red terminal" not in serialized
-        else:
-            assert "red terminal" not in serialized
+        # A PDF is read as text only. An image is also described.
+        assert ("red terminal" in serialized) is ("input_file" not in raw_payload)
     else:
         assert sealed.payload == payload
+
+
+class NoTextOcr:
+    async def extract(self, **_kwargs: Any) -> OcrResult:
+        return OcrResult(BackendStatus.NO_TEXT)
+
+
+class FailingVision:
+    async def describe(self, **_kwargs: Any) -> VisionResult:
+        return VisionResult(BackendStatus.FAILURE, error_code="timeout")
+
+
+def _image_request() -> dict[str, Any]:
+    part = {"type": "input_image", "image_url": image_uri()}
+    return {
+        "model": "text-model",
+        "input": [
+            {"role": "user", "content": [{"type": "input_text", "text": "What is it?"}, part, part]}
+        ],
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_text", [True, False])
+async def test_direct_images_reach_the_model_with_a_description(
+    tmp_path: Path, has_text: bool
+) -> None:
+    transaction, downstream = _transaction(tmp_path, ocr=None if has_text else NoTextOcr())
+
+    result = await transaction.invoke(_image_request(), subject=_subject())
+
+    assert result.status == "completed", result.error
+    sent = json.dumps(downstream.requests[0].payload)
+    assert "[Media 1 Vision]" in sent and "[Media 2 Vision]" in sent
+    assert sent.count("A red terminal error") == 2
+    assert ("ERROR 104" in sent) is has_text
+    assert "data:image" not in sent
+
+
+@pytest.mark.asyncio
+async def test_direct_image_is_blocked_when_its_description_fails(tmp_path: Path) -> None:
+    transaction, downstream = _transaction(tmp_path, vision=FailingVision())
+
+    result = await transaction.invoke(_image_request(), subject=_subject())
+
+    assert result.error is not None and result.error.code == "vision_failed"
+    assert downstream.requests == []
 
 
 @pytest.mark.asyncio
