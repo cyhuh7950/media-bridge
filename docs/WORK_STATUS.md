@@ -970,3 +970,36 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 복구: Solar Vision에서 anthropic-vision을 빼고 발행하면 사진 전송이 멈춘다. 지역은 양쪽을 KR로 되돌린다. Bridge의 현재 설정은 compose.sinsan.yaml과 static-cache-cdd5fd2/compose.u12-accounting.yaml이다.
 - 미검증: 운영에서 Gateway를 거친 사진 설명, 실제 사진의 품질·시간·비용, 운영 8장 묶음 왕복.
 - 검증 근거: 추가 직전 WORK_STATUS 185150 bytes, SHA256 AF3835EC8DFB18D6AA949D1E3DE7CBDA014D6C32C3124B4159E178F57B16F2D0.
+
+### 2026-12-23 — 테스트 랩 공급자 순서 수정 병합·배포
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인("병합·배포 진행")으로 PR #56을 병합(main 70a56aa)하고 Control만 2026-12-23T12:06:44Z에 교체했다. Data는 929d18b 그대로이며 재시작하지 않았다. 사진 설명은 아직 켜지 않았다.
+- 배포본: media-bridge-control:0.1.0-sinsan-70a56aa(e27d6e6df4ad). overlay는 서버 test-lab-order-70a56aa/compose.u12-accounting.yaml이다. 복귀는 static-cache-cdd5fd2/compose.u12-accounting.yaml이며 이전 이미지는 보존했다.
+- 검증: healthy, 재시작 0, 오류 로그 0. 이미지 안에 수정 코드가 있음을 확인했다. 전후 설정 차이는 Control 이미지뿐이고 공급자·경로·단가·예산·설정 버전 13은 동일하다. 공개 주소에서 로그인 200, 인증 없는 관리 API 401, 없는 파일 404.
+- 미검증: 배포 후 테스트 랩 실제 호출은 하지 않았다. 경로에 글자 읽기만 있는 지금은 동작이 전과 같다.
+- 다음 순서: 앞 항목의 적용 순서 (2)부터. 처리 지역을 Eoul과 함께 GLOBAL로 변경, 경로에 anthropic-vision 추가·발행, 실제 사진 확인. 각각 신산님 승인이 필요하다.
+- 검증 근거: 추가 직전 WORK_STATUS 187956 bytes, SHA256 378B4B437EB42CA11520DEAD483D1F9873E2A27F533B8F3257C1907CEC58A3E7.
+
+### 2026-12-23 — 처리 지역을 Eoul과 함께 GLOBAL로 변경
+
+- 재개 요약: 담당 어울(Claude Code). 처리 지역을 Eoul과 Bridge 모두 KR에서 GLOBAL로 바꿨다. Bridge 재시작은 신산님이 이 세션에서 승인했고("재시작 승인"), Eoul 발행은 Eoul 세션이 신산님께 승인받았다고 알려 왔다. 사진 설명은 아직 켜지 않아 사진은 Anthropic으로 가지 않는다.
+- Eoul: 세대 273을 2026-12-23T13:54:44Z에 발행했다(Eoul 전달). 활성 값이 GLOBAL임을 읽기로 확인했다. 장수·크기·시간 한도는 그대로라고 Eoul이 알렸다. 근거 자동 갱신 때문에 세대는 앞으로도 저절로 올라갈 수 있다.
+- Bridge: GLOBAL 발행을 확인한 뒤 Data만 재생성했다(시작 13:54:55Z, healthy 확인 13:55:02Z). 이미지는 929d18b 그대로이고 바뀐 설정은 MEDIA_BRIDGE_V2_REGION 하나다. 두 값이 다르거나 재시작 중이던 시간은 약 18초다.
+- 배포본: overlay는 서버 region-global-70a56aa/compose.u12-accounting.yaml이다. 복귀는 test-lab-order-70a56aa/compose.u12-accounting.yaml(KR)이며 Eoul도 dataRegion을 KR로 다시 발행해야 한다.
+- 검증: healthy, 재시작 0, 오류 로그 0. 공급자·경로·단가·예산·설정 버전 13·변환 기록 5건은 전과 같다.
+- 견적 형태 합의: Eoul은 이미지마다 같은 [OCR, VISION] 묶음이 반복되는 견적을 받는다. Bridge는 한 묶음을 계산해 장수만큼 복제하므로 맞는다(코드 확인).
+- 미검증: GLOBAL로 바꾼 뒤 실제 이미지 요청 왕복. Eoul의 3장 이상 VISION 견적 시험과 실제 VISION 왕복도 아직 없다.
+- 다음 순서: 신산님 승인 후 Solar Vision에 anthropic-vision 추가·발행, 실제 사진 확인, 운영 8장 묶음 왕복, 시험용 키 폐기.
+- 검증 근거: 추가 직전 WORK_STATUS 189359 bytes, SHA256 ADF3310305F445398891A1F46DB742F2E32D3DB2AC6F1812ECCA9DF76CC43AA9.
+
+### 2026-12-23 — 사진 설명 켜기 (설정 버전 14)
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인("사진 설명 켜기")으로 관리 화면에서 Solar Vision 경로에 anthropic-vision을 추가하고 2026-12-23T14:13:52Z에 설정 버전 14로 발행했다. 이때부터 Bridge로 변환하는 이미지는 글자 읽기와 별도로 Anthropic에도 전송된다(메타데이터 제거 후).
+- 발행 전 비교: 버전 13과 달라진 것은 anthropic-vision 공급자 등록과 Solar Vision 경로뿐이었다. 키·정책·모델 변경은 섞이지 않았다.
+- 적용 확인: Data가 남긴 이벤트의 버전이 13에서 14로 바뀌었다. 같은 설정 파일로 계산한 분석 방식은 generic(글자 읽기와 사진 설명)이다. 두 컨테이너 healthy, Control 오류 로그 0.
+- 테스트 랩: 합성 이미지 1장을 전체 파이프라인으로 시험해 2.5초, 숫자 일치. 공급자 순서가 Anthropic 먼저로 저장된 상태에서 통과했으므로 PR #56 수정이 운영에서 동작함을 확인했다. 이 시험은 글자 읽기만 거친다.
+- 영향: 견적이 이미지마다 [OCR, VISION], 예약 상한 장당 6,512µ$가 된다. 사진 설명이 실패하면 그 이미지 요청 전체가 실패한다. Eoul에 전후로 알렸다.
+- 복구: 스냅샷 화면에서 버전 13으로 rollback하면 사진 전송이 멈춘다. 이후 다시 발행하기 전에 Solar Vision에서 anthropic-vision도 빼야 한다.
+- 미검증: 켠 뒤 Gateway를 거친 실제 사진 설명과 정산(변환 기록은 여전히 5건), 실제 사진의 품질·시간·비용, 8장 묶음 왕복.
+- 다음 순서: 실제 사진 품질·시간 확인, 운영 이미지 요청 왕복 확인, 시험용 키 폐기.
+- 검증 근거: 추가 직전 WORK_STATUS 191335 bytes, SHA256 F34A1DB11FF90A2515D64EC316B60DCBC4C03024B42E3274AB009FF3B9446BA9.
