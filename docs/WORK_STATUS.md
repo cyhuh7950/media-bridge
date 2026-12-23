@@ -1049,3 +1049,14 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 남은 범위: 외부 전송 금지(allowedEgress)는 Bridge로 전달되지 않아 Eoul 판정이 유일한 차단이다. Eoul 회신(로컬 시험, Eoul도 병합·배포 전): Bridge 호출 수는 GLOBAL·INTERNAL 허용이 1건, KR·CONFIDENTIAL·RESTRICTED·egress 금지·media-bridge 불허·image_to_text 불허가 각각 0건이다. 이 수치는 Eoul이 보고한 것이며 여기서 다시 실행하지 않았다. 두 프로그램을 이은 시험은 아직 없다. /v1/prepare와 MCP v1(/mcp)도 지역을 대조하지 않으며 이번에 고치지 않았다. 운영에서의 확인은 하지 않았다.
 - 다음 순서: 승인 후 병합하고 Data와 Control을 함께 배포한 뒤 Eoul에 알린다. Eoul은 그전까지 직접 이미지 경로를 켜지 않는다.
 - 검증 근거: 추가 직전 WORK_STATUS 199784 bytes, SHA256 928633DD46ECB7763C418E50E45ACDAD4360825E2AF378DC52C04C217FAB5D84.
+
+### 2026-12-24 — 직접 이미지 경로의 정책 차단 병합·배포
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인("병합·배포 진행")으로 PR #60을 병합(main 77b95ba)하고 Data와 Control을 2026-12-23T17:46:19Z(02:46 KST)에 교체했다. 17:46:30Z에 둘 다 healthy였다.
+- 배포본: media-bridge-data와 media-bridge-control 모두 0.1.0-sinsan-77b95ba. overlay는 서버 policy-77b95ba/compose.u12-accounting.yaml이며 Control에 MEDIA_BRIDGE_V2_REGION=GLOBAL, MEDIA_BRIDGE_V2_SECURITY_GRADE=INTERNAL을 추가했다. 지역이나 등급을 바꿀 때는 Data와 Control을 함께 바꾼다.
+- 복귀: direct-image-8fea500/compose.u12-accounting.yaml(Data 8fea500, Control 70a56aa). 복귀하면 직접 경로의 정책 차단도 사라지므로, Eoul이 직접 이미지 경로를 켠 뒤라면 그 경로부터 끈다.
+- 교체 과정: 처음에는 글자 요청 묶음(분당 약 13건)이 이어지고 있어 교체하지 않았다. 10초 동안 연결이 없는 것을 확인한 뒤 교체했다. 앞단 프록시의 최근 기록에 50x 응답은 없다.
+- 검증: 이전 이미지와 비교해 예상한 코드 파일과 설정만 달랐다. 재시작 0, 오류 로그 0. 공급자·경로·단가·예산·설정 버전 14·변환 기록 27건은 전과 같다. 운영 컨테이너의 판정은 GLOBAL+INTERNAL, GLOBAL+PUBLIC 허용, KR·CONFIDENTIAL·RESTRICTED·헤더 없음·지역 중복 거절이다. 키 없는 /v1/chat/completions와 /mcp/v2는 401이다.
+- 미검증: 운영에서 키로 이미지를 보내 403 또는 정상 처리를 받는 것, 교체 후 글자 요청과 prepare의 실제 성공, 테스트 랩 이미지 실행, Eoul과 이은 시험.
+- 다음 순서: Eoul이 승인받아 배포한 뒤 글자 요청, prepare 이미지, 직접 경로 이미지(일반·스트리밍)를 시험하면 Bridge 기록과 대조한다. /v1/prepare와 MCP v1의 지역 대조는 신산님 결정 대기다.
+- 검증 근거: 추가 직전 WORK_STATUS 203199 bytes, SHA256 C1D02AE4E425403D2FDCA4D7D809A7EC453EA8B703004FCFF03E4AA9D26A701C.
