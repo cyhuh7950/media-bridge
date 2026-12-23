@@ -1072,3 +1072,13 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 미검증: 운영에서 직접 이미지가 실제로 정산되는 것.
 - 다음 순서: 승인 후 병합하고 Data를 배포한다.
 - 검증 근거: 추가 직전 WORK_STATUS 205306 bytes, SHA256 A231D3AA7A8119A44FF0E06ADA738DD202DC34D4FE8E8916450C3333710DD002.
+
+### 2026-12-24 — 직접 이미지 비용 정산 병합·배포
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인("병합·배포 진행")으로 PR #62를 병합(main bd24777)하고 Data만 2026-12-23T22:55:06Z(07:55 KST)에 교체했다. 22:55:14Z에 healthy였다.
+- 배포본: media-bridge-data 0.1.0-sinsan-bd24777, media-bridge-control 0.1.0-sinsan-77b95ba(변경 없음). overlay는 서버 accounting-bd24777/compose.u12-accounting.yaml이다.
+- 복귀: policy-77b95ba/compose.u12-accounting.yaml(Data와 Control 모두 77b95ba). DB 구조 변경이 없어 되돌려도 자료는 남는다. 자동으로 만든 예산 행이 남으면 이전 코드도 그 키의 비용을 계산하며, 단가가 없거나 사용량이 불명확한 요청은 거절한다. 조직·프로젝트가 빈 예산 행에 Eoul 표가 오면 이전 코드는 거절한다.
+- 검증: 이전 이미지와 코드 파일 2개(accounted_v2.py, provider_accounting.py)와 설치 정보만 달랐다. 10초 동안 연결이 없는 것을 확인한 뒤 교체했다. 재시작 0, 오류 로그 0. 공급자·경로·단가·예산·설정 버전 14·변환 기록 33건은 전과 같다. 글자 읽기와 사진 설명의 단가가 모두 유효하다. 키 없는 요청은 401이다.
+- 미검증: 교체 후 운영 요청의 실제 성공과 직접 이미지의 실제 정산. 교체 직후라 아직 요청이 없었다.
+- 다음 순서: 다음 직접 이미지가 들어오면 client-xeRxvwXZBfQnRGsI의 예산 행과 SETTLED 기록을 확인한다.
+- 검증 근거: 추가 직전 WORK_STATUS 207742 bytes, SHA256 0FBA01E1B66CEC7C59A44B2C942E0FC1335CFB682CD967D03C94BBF699FAEE1A.
