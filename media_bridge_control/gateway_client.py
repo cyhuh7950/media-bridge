@@ -10,6 +10,7 @@ import httpx
 from pydantic import ValidationError
 
 from media_bridge.contracts import AssetSource, PrepareForModelResult
+from media_bridge.media_policy import V2Settings
 
 _SAFE_CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _CLIENT_CREDENTIAL = re.compile(r"^mbc_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
@@ -67,6 +68,7 @@ class HttpGatewayClient:
         timeout_seconds: float = 15.0,
         max_response_bytes: int = 4 * 1024 * 1024,
         transport: httpx.AsyncBaseTransport | None = None,
+        media_settings: V2Settings | None = None,
     ) -> None:
         if timeout_seconds <= 0 or max_response_bytes < 1:
             raise ValueError("Gateway client limits must be positive")
@@ -76,6 +78,7 @@ class HttpGatewayClient:
         )
         self._max_response_bytes = max_response_bytes
         self._transport = transport
+        self._media_headers = (media_settings or V2Settings(None, None)).headers()
 
     async def status(self, *, base_url: str, credential: str) -> dict[str, object]:
         payload = await self._request(
@@ -148,6 +151,7 @@ class HttpGatewayClient:
             "POST",
             f"{base_url}/v1/responses",
             credential=credential,
+            headers=self._media_headers,
             json_body=payload,
             timeout=self._responses_timeout,
         )

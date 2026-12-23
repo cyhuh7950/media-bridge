@@ -41,13 +41,14 @@ from media_bridge.contracts_v2 import (
 )
 from media_bridge.mcp_server import build_mcp_server
 from media_bridge.mcp_v2_server import AccountingTools, build_mcp_v2_server
+from media_bridge.media_policy import GRADE_HEADER, REGION_HEADER, V2Settings
 from media_bridge.openai_chat import (
     ChatNormalizationError,
     chat_request_to_responses,
     chat_response_from_responses,
     chat_stream_from_responses,
 )
-from media_bridge.preparation_v2 import V2Preparer, V2Settings
+from media_bridge.preparation_v2 import V2Preparer
 from media_bridge.service import MediaBridgeService
 from media_bridge_gateway.accounted_v2 import AccountedV2Service
 from media_bridge_gateway.auth import CredentialAuthenticationError
@@ -423,6 +424,12 @@ def build_gateway_app(
 ) -> ASGIApp:
     if min(max_upload_bytes, max_prepare_body_bytes, max_responses_body_bytes) < 1:
         raise ValueError("Gateway body limits must be positive")
+    media_settings = v2_settings or V2Settings(None, None)
+
+    def media_allowed(request: Request) -> bool:
+        return media_settings.allows_declared(
+            request.headers.getlist(REGION_HEADER), request.headers.getlist(GRADE_HEADER)
+        )
 
     async def status(_: Request) -> JSONResponse:
         generation = current_generation.get()
@@ -548,7 +555,9 @@ def build_gateway_app(
         subject = current_subject.get()
         if generation is None or subject is None:
             return _error("gateway_unavailable", "Gateway request context is unavailable.", 503)
-        result = await generation.transaction.invoke(payload, subject=subject)
+        result = await generation.transaction.invoke(
+            payload, subject=subject, media_allowed=media_allowed(request)
+        )
         current_event_status.set(
             result.warning.code
             if result.warning is not None
@@ -640,7 +649,9 @@ def build_gateway_app(
         subject = current_subject.get()
         if generation is None or subject is None:
             return _error("gateway_unavailable", "Gateway request context is unavailable.", 503)
-        result = await generation.transaction.invoke(responses_payload, subject=subject)
+        result = await generation.transaction.invoke(
+            responses_payload, subject=subject, media_allowed=media_allowed(request)
+        )
         current_event_status.set(
             result.warning.code
             if result.warning is not None
@@ -710,7 +721,7 @@ def build_gateway_app(
     )
     preparer = V2Preparer(
         service_provider=lambda: service,
-        settings=v2_settings or V2Settings(None, None),
+        settings=media_settings,
     )
     active_event_sink = event_sink or NullGatewayEventSink()
 

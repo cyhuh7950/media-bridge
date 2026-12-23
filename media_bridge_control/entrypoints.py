@@ -9,7 +9,9 @@ import uvicorn
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from media_bridge.media_policy import v2_settings_from_environment
 from media_bridge_control.db import Database
+from media_bridge_control.gateway_client import HttpGatewayClient
 from media_bridge_control.runtime import build_control_runtime
 from media_bridge_control.settings import ControlSettings
 
@@ -48,7 +50,14 @@ def run_control() -> None:
         raise ControlEntrypointError("control_plane_bind_invalid") from error
     if bind_port < 1 or bind_port > 65_535:
         raise ControlEntrypointError("control_plane_bind_invalid")
-    runtime = build_control_runtime(settings)
+    # The test lab sends media under the same region and grade as this installation.
+    try:
+        media_settings = v2_settings_from_environment(os.environ)
+    except ValueError as error:
+        raise ControlEntrypointError("control_plane_media_policy_invalid") from error
+    runtime = build_control_runtime(
+        settings, gateway_client=HttpGatewayClient(media_settings=media_settings)
+    )
     try:
         uvicorn.run(
             runtime.app,

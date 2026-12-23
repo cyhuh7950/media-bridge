@@ -158,7 +158,11 @@ class GatewayTransaction:
     def clear_state(self) -> None:
         self._state_store.clear()
 
-    async def invoke(self, payload: object, *, subject: DataPlaneSubject) -> GatewayResult:
+    async def invoke(
+        self, payload: object, *, subject: DataPlaneSubject, media_allowed: bool = True
+    ) -> GatewayResult:
+        """Run one request; without ``media_allowed`` no attached file reaches a provider."""
+
         if "responses:invoke" not in subject.scopes:
             return _blocked(
                 "credential_scope_denied",
@@ -186,6 +190,13 @@ class GatewayTransaction:
             )
         except ResponsesNormalizationError as error:
             return _blocked(error.code, error.safe_message)
+
+        if normalized.input_had_media and not media_allowed:
+            return _blocked(
+                "media_policy_denied",
+                "The declared region or security grade does not allow media processing here.",
+                http_status=403,
+            )
 
         if (
             isinstance(payload, dict)

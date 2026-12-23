@@ -6,6 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from media_bridge.media_policy import V2Settings
 from media_bridge_gateway.app import build_gateway_app
 from media_bridge_gateway.rate_limit import CredentialRouteRateLimiter
 from tests.gateway.helpers import (
@@ -21,6 +22,7 @@ async def test_ordinary_responses_request_automatically_uses_shared_core_gate(
 ) -> None:
     runtime, downstream, asset_store = build_test_runtime(tmp_path)
     app = build_gateway_app(
+        v2_settings=V2Settings("GLOBAL", "INTERNAL"),
         runtime=runtime,
         asset_store=asset_store,
         rate_limiter=CredentialRouteRateLimiter(
@@ -37,7 +39,11 @@ async def test_ordinary_responses_request_automatically_uses_shared_core_gate(
     ) as client:
         response = await client.post(
             "/v1/responses",
-            headers={"Authorization": f"Bearer {TEST_RAW_CREDENTIAL}"},
+            headers={
+                "Authorization": f"Bearer {TEST_RAW_CREDENTIAL}",
+                "X-Media-Bridge-Region": "GLOBAL",
+                "X-Media-Bridge-Security-Grade": "INTERNAL",
+            },
             json={
                 "model": "text-model",
                 "input": [
