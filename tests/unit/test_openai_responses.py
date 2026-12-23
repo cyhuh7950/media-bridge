@@ -97,7 +97,7 @@ def test_normalize_current_user_image_pdf_and_https_sources() -> None:
     assert pdf.filename == "report.pdf"
 
 
-def test_normalize_image_for_nonvision_external_client_uses_ocr_profile() -> None:
+def test_normalize_image_for_external_client_reads_text_and_describes() -> None:
     normalized = normalize_responses_request(
         {
             "model": "us/solar-pro4",
@@ -113,7 +113,7 @@ def test_normalize_image_for_nonvision_external_client_uses_ocr_profile() -> Non
         state=None,
     )
 
-    assert normalized.request.conversion_profile == "error_screenshot"
+    assert normalized.request.conversion_profile == "generic"
 
 
 @pytest.mark.parametrize(
