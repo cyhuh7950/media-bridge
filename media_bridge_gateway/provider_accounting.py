@@ -84,15 +84,19 @@ def exceeds_limit(budget: BridgeTenantBudget, amount_micros: int) -> bool:
     )
 
 
+def is_priced(rates: list[BridgePriceRule], stage: str) -> bool:
+    expected = {"pages"} if stage == "OCR" else {"input_tokens", "output_tokens"}
+    return (
+        len(rates) == len(expected)
+        and {rate.metric for rate in rates} == expected
+        and len({rate.version for rate in rates}) == 1
+    )
+
+
 def price_stage(
     rates: list[BridgePriceRule], stage: str, provider_id: str, model_id: str
 ) -> dict[str, Any]:
-    expected = {"pages"} if stage == "OCR" else {"input_tokens", "output_tokens"}
-    if (
-        len(rates) != len(expected)
-        or {rate.metric for rate in rates} != expected
-        or len({rate.version for rate in rates}) != 1
-    ):
+    if not is_priced(rates, stage):
         raise ValueError("provider price is unavailable or ambiguous")
     return {
         "stage": stage,
@@ -143,24 +147,32 @@ class ProviderAttemptWriter:
                 or claim.expires_at <= datetime.now(UTC)
             ):
                 raise ValueError("accounted conversion claim invalid")
-            rates = []
+            rates = current_rates(session, provider_id, model_id, datetime.now(UTC))
+            priced = is_priced(rates, stage)
+            if budget is None and priced:
+                # A client without a budget is unlimited, but what it uses is still recorded.
+                session.execute(
+                    insert(BridgeTenantBudget)
+                    .values(tenant_id=context.tenant_id)
+                    .on_conflict_do_nothing(index_elements=["tenant_id"])
+                )
+                budget = session.get(BridgeTenantBudget, context.tenant_id, with_for_update=True)
+            # Without a ticket or a limit, accounting only records: it never stops a request.
+            enforced = claim is not None or (
+                budget is not None and budget.limit_micros is not None
+            )
+            if budget is not None and budget.blocked:
+                raise ValueError("provider conversion budget exceeded")
+            if enforced and not priced:
+                raise ValueError("provider price is unavailable or ambiguous")
             reserved = 0
             expected_stage = None
-            if budget is not None:
-                now = datetime.now(UTC)
-                rates = current_rates(session, provider_id, model_id, now)
-                expected = {"pages"} if stage == "OCR" else {"input_tokens", "output_tokens"}
-                if (
-                    len(rates) != len(expected)
-                    or {rate.metric for rate in rates} != expected
-                    or (len({rate.version for rate in rates}) != 1)
-                ):
-                    raise ValueError("provider price is unavailable or ambiguous")
+            if budget is not None and priced:
                 reserved = sum(
                     _cost(rate.max_quantity, rate.rate_numerator, rate.rate_denominator)
                     for rate in rates
                 )
-                if budget.blocked or (claim is None and exceeds_limit(budget, reserved)):
+                if claim is None and exceeds_limit(budget, reserved):
                     raise ValueError("provider conversion budget exceeded")
                 if claim is not None:
                     expected_stage = price_stage(rates, stage, provider_id, model_id)
@@ -229,7 +241,7 @@ class ProviderAttemptWriter:
                 )
             )
             output_limit = None
-            if budget is not None:
+            if budget is not None and priced:
                 if claim is None:
                     budget.held_micros += reserved
                 else:
@@ -261,12 +273,15 @@ class ProviderAttemptWriter:
                         allocation_id=attempt_id, operation="RESERVE", amount_micros=reserved
                     )
                 )
-                output_limit = next(
-                    (rate.max_quantity for rate in rates if rate.metric == "output_tokens"), None
-                )
+                if enforced:
+                    output_limit = next(
+                        (rate.max_quantity for rate in rates if rate.metric == "output_tokens"),
+                        None,
+                    )
         return AttemptReservation(attempt_id, output_limit)
 
     def finish(self, attempt_id: UUID, result: OcrResult | VisionResult) -> str | None:
+        """Settle an attempt; the state is returned only when it may stop the request."""
         evidence = result.evidence
         with self._database.session() as session:
             allocation = session.get(BridgeBudgetAllocation, attempt_id)
@@ -278,6 +293,10 @@ class ProviderAttemptWriter:
             row = session.get(BridgeProviderAttempt, attempt_id, with_for_update=True)
             if row is None or row.state != "SEND_STARTED":
                 raise ValueError("provider attempt is no longer writable")
+            conversion = session.get(BridgeConversionRequest, row.conversion_request_id)
+            enforced = (conversion is not None and conversion.mode == "accounted") or (
+                budget is not None and budget.limit_micros is not None
+            )
             row.status_code = result.error_code or result.status.value
             row.completed_at = datetime.now(UTC)
             if evidence is None:
@@ -377,9 +396,9 @@ class ProviderAttemptWriter:
                             amount_micros=outstanding,
                         )
                     )
-                if over_cap:
+                if over_cap and enforced:
                     budget.blocked = True
-            return allocation.state if allocation is not None else None
+            return allocation.state if allocation is not None and enforced else None
 
 
 class RecordedOcrBackend:

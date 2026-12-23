@@ -173,6 +173,10 @@ class AccountedV2Service:
                 .on_conflict_do_nothing(index_elements=["tenant_id"])
             )
             budget = session.get(BridgeTenantBudget, ticket.tenant_id, with_for_update=True)
+            if budget is not None and budget.organization_id is None and budget.project_id is None:
+                # Registered by a request without a ticket; bind it now as a new one would be.
+                budget.organization_id = ticket.organization_id
+                budget.project_id = ticket.project_id
             if (
                 budget is None
                 or budget.organization_id != ticket.organization_id
