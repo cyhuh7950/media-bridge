@@ -1027,3 +1027,13 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 미검증: 운영에서 직접 보낸 이미지의 왕복, 장수가 많을 때 프록시 대기 한도 115초 안에 끝나는지.
 - 다음 순서: 승인 후 병합, Data 교체, 직접 이미지 왕복 확인. Eoul도 이미지를 이 경로로 보내는 수정을 시험 중이므로 배포 전후로 서로 알린다.
 - 검증 근거: 추가 직전 WORK_STATUS 195409 bytes, SHA256 433490B159DCA2320EE254320129D8EC5E13279BBE6A64E00C0FE56D615BA4C5.
+
+### 2026-12-24 — 직접 보낸 이미지의 사진 설명 병합·배포
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인("병합·배포 진행")으로 PR #58을 병합(main 8fea500)하고 Data만 2026-12-23T16:30:11Z(01:30 KST)에 교체했다. 16:30:19Z에 healthy를 확인했다. Control은 70a56aa 그대로이며 재시작하지 않았다.
+- 배포본: media-bridge-data:0.1.0-sinsan-8fea500(5d79c163ee39). overlay는 서버 direct-image-8fea500/compose.u12-accounting.yaml이다. 복귀는 region-global-70a56aa/compose.u12-accounting.yaml(Data 929d18b)이며 이전 이미지는 보존했다.
+- 교체 전 비교: 설정 차이는 Data 이미지 이름 한 줄뿐이다. 이미지 안에서 달라진 코드는 openai_responses.py와, Data가 쓰지 않는 Control 파일 2개(static.py, test_lab.py)다. 설치된 라이브러리 버전은 같다. 진행 중인 요청이 없는 것을 확인하고 교체했다.
+- 검증: 재시작 0, 오류 로그 0. 공급자·경로·단가·예산·설정 버전 14·변환 기록 27건은 전과 같다. 운영 컨테이너의 코드가 직접 보낸 이미지를 generic(글자 읽기와 사진 설명)으로 판정한다. 키 없는 /v1/chat/completions는 401이다.
+- 미검증: 운영 직접 경로의 실제 이미지 왕복(responses:invoke 권한이 있는 키가 필요해 하지 않음), 스트리밍 응답, 실제 촬영 사진, 장수가 많을 때 115초 한도, 배포 후 prepare 경로의 실제 왕복.
+- 다음 순서: Eoul이 이미지를 직접 경로로 보내는 수정을 배포하고 시험하면 Bridge 기록과 대조한다. 시험용 키 bridge-roundtrip-test 폐기와 GPS 시험 수정은 신산님 결정 대기다.
+- 검증 근거: 추가 직전 WORK_STATUS 197929 bytes, SHA256 C69ECB079438D5595089015CB0DF9CAA1C0FBBBF72522C41D8D79AC9540BEC24.
