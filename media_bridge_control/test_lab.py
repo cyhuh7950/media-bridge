@@ -126,13 +126,18 @@ class TestLabService:
             profile = session.get(RoutingProfile, profile_id)
             if profile is None or not profile.enabled:
                 raise TestLabError("routing_profile_unavailable")
-            analysis_id = (
-                profile.analysis_provider_ids[0]
-                if profile.analysis_provider_ids
-                else None
+            candidates = [session.get(Provider, item) for item in profile.analysis_provider_ids]
+            # The console saves providers by name, so a photo provider can come first.
+            # _extract only speaks the document reader's protocol.
+            analysis = next(
+                (
+                    item
+                    for item in candidates
+                    if item is not None and item.protocol == "upstage-document-digitization"
+                ),
+                candidates[0] if candidates else None,
             )
             llm_id = profile.llm_provider_ids[0] if profile.llm_provider_ids else None
-            analysis = session.get(Provider, analysis_id) if analysis_id else None
             llm = session.get(Provider, llm_id) if llm_id else None
             if analysis is None or llm is None or not analysis.enabled or not llm.enabled:
                 raise TestLabError("routing_provider_unavailable")
