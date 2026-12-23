@@ -958,3 +958,15 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 미검증: 운영 Eoul → Bridge → 답변의 여러 장 묶음 왕복, 양쪽 비용 기록 일치, 큰 사진 8장의 실제 변환이 60초 안에 끝나는지, 실제 사진의 인식 품질. 테스트 랩은 한 번에 1장(2 MiB)만 받고 Data 서비스의 회계 경로를 거치지 않으므로 이 항목들의 증거가 아니다.
 - 다음 순서: 위 묶음 왕복(접근 키 입력이 필요하다), 끝나면 시험용 키 폐기, 처리 지역 변경과 사진 설명 켜기. 지역 변경과 사진 설명 켜기는 각각 신산님 승인이 필요하다.
 - 검증 근거: 추가 직전 WORK_STATUS 182437 bytes, SHA256 9F3D50BF668A2514EA97DD516D209E995F20146D5C13FBDDC2662D1932F26BD4. 시험 파일은 Git에 넣지 않은 test-results/bridge-roundtrip에 있다.
+
+### 2026-12-23 — 사진 설명 켜기 준비 (운영 변경 없음)
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 지시로 사진 설명을 켜기 위한 준비를 했다. 운영은 바꾸지 않았다. branch claude/test-lab-provider-order에 테스트 랩 수정이 커밋 전 상태로 있으며 병합·배포와 아래 적용은 신산님 승인 대기다.
+- 운영 확인(읽기 전용): anthropic-vision은 활성, 키 있음, claude-haiku-5-5. 단가는 종료일 없음. 경로 Solar Vision은 글자 읽기만 연결. 처리 지역은 Bridge와 Eoul 세대 271 모두 KR.
+- 로컬 시험(임시 PostgreSQL, 가짜 공급자, 운영 단가): 지역이 양쪽 GLOBAL이면 글자 없는 이미지 8장, 글자 있는 이미지 8장, 2.7 MB JPEG 8장이 모두 PREPARED, 이미지마다 OCR·VISION 정산, 남은 예약 0. 예약 상한은 장당 6,512µ$. 지역이 한쪽만 바뀌면 FAILED이고 공급자 호출과 청구는 0이다. 따라서 양쪽을 바꾸는 사이에는 이미지 요청이 실패한다.
+- 발견과 수정: 관리 화면은 공급자를 이름순으로 저장해 anthropic-vision이 첫 번째가 되고, 테스트 랩은 첫 번째 공급자를 Upstage 방식으로 호출해 실패하게 된다. 글자 읽기 공급자가 있으면 순서와 무관하게 쓰도록 고쳤다. Gateway 변환 경로는 순서와 무관해 영향이 없다. 테스트 랩은 사진 설명을 시험하지 않는다.
+- 시험: 새 시험은 수정 전 1건 실패, 수정 후 통과. 전체 837 PASS, 7 SKIP, 6 FAIL. 실패 5건은 이 PC의 Windows 환경(os.O_DIRECTORY 없음, PowerShell 출력 문자) 때문이며 변경 전 코드에서도 실패한다. 나머지 1건(test_vision_metadata)은 간헐 실패로, Exif·XMP·위치 표식 검사는 통과하고 'GPS' 세 글자 검사에서만 걸렸다. 압축된 픽셀에 우연히 나온 것으로 판단하나 해당 파일을 잡아 확인하지는 못했다.
+- 적용 순서(각각 승인 후): (1) 테스트 랩 수정 병합, Control 배포. (2) Eoul이 정책 media.dataRegion을 GLOBAL로 발행하고 곧바로 Bridge Data를 MEDIA_BRIDGE_V2_REGION=GLOBAL로 재생성. (3) Solar Vision에 anthropic-vision을 추가하고 설정 발행. (4) 실제 사진으로 품질·시간·비용 확인.
+- 복구: Solar Vision에서 anthropic-vision을 빼고 발행하면 사진 전송이 멈춘다. 지역은 양쪽을 KR로 되돌린다. Bridge의 현재 설정은 compose.sinsan.yaml과 static-cache-cdd5fd2/compose.u12-accounting.yaml이다.
+- 미검증: 운영에서 Gateway를 거친 사진 설명, 실제 사진의 품질·시간·비용, 운영 8장 묶음 왕복.
+- 검증 근거: 추가 직전 WORK_STATUS 185150 bytes, SHA256 AF3835EC8DFB18D6AA949D1E3DE7CBDA014D6C32C3124B4159E178F57B16F2D0.
