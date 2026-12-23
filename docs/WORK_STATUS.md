@@ -1037,3 +1037,15 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 미검증: 운영 직접 경로의 실제 이미지 왕복(responses:invoke 권한이 있는 키가 필요해 하지 않음), 스트리밍 응답, 실제 촬영 사진, 장수가 많을 때 115초 한도, 배포 후 prepare 경로의 실제 왕복.
 - 다음 순서: Eoul이 이미지를 직접 경로로 보내는 수정을 배포하고 시험하면 Bridge 기록과 대조한다. 시험용 키 bridge-roundtrip-test 폐기와 GPS 시험 수정은 신산님 결정 대기다.
 - 검증 근거: 추가 직전 WORK_STATUS 197929 bytes, SHA256 C69ECB079438D5595089015CB0DF9CAA1C0FBBBF72522C41D8D79AC9540BEC24.
+
+### 2026-12-24 — 직접 이미지 경로의 외부 전송·지역 정책 검증과 차단 (병합·배포 전)
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 지시로 직접 경로(/v1/chat/completions, /v1/responses)가 지역·외부 전송 정책을 우회하는지 검증했다. 우회가 확인되어 Bridge에 차단을 구현했다. 커밋·병합·배포는 하지 않았다.
+- 발견: 지역·보안 등급 대조는 prepare에만 있었다. 배포본 8fea500의 직접 경로는 Bridge 지역이 KR이어도 이미지를 Upstage와 Anthropic으로 보낸다. 수정 전 코드에서 차단돼야 할 24경우(12정책 x 2경로, 비스트리밍)가 모두 외부 호출로 이어졌다. Eoul도 직접 경로에서는 allowedEgress만 판정하고 지역·등급은 보지 않는다고 회신했다.
+- 수정: 이미지·PDF가 있는 직접 요청은 X-Media-Bridge-Region과 X-Media-Bridge-Security-Grade를 각각 한 번씩 보내야 한다. 지역이 Bridge와 같고 등급이 Bridge 이하일 때만 처리한다. 아니면 OCR·VISION·모델 호출 전에 403 media_policy_denied로 거절한다. 헤더가 없거나 하나만 있거나 중복이어도 거절한다. 글자만 있는 요청은 그대로다. 판정 코드는 media_bridge/media_policy.py이며 prepare와 함께 쓴다.
+- 테스트 랩: Control이 같은 환경변수(MEDIA_BRIDGE_V2_REGION, MEDIA_BRIDGE_V2_SECURITY_GRADE)를 읽어 헤더로 보낸다. 현재 운영 Control에는 두 값이 없으므로 배포 때 함께 넣어야 하고, 넣지 않으면 테스트 랩의 이미지 실행이 거절된다.
+- 검증(가짜 공급자): GLOBAL 허용은 두 경로, 스트리밍 여부, PUBLIC·INTERNAL에서 모두 200이며 OCR·VISION·모델을 호출했다. KR 제한, 양쪽 지역 불일치(두 방향), 등급 초과, 헤더 누락·중복, Bridge 미설정은 스트리밍 포함 48경우 모두 403이고 외부 호출 0건이다. PDF 2경우도 같다. 전체 시험은 903 PASS, 7 SKIP, 3 FAIL(Windows에 os.O_DIRECTORY가 없어 나는 기존 실패)이다. Ruff 통과, mypy는 같은 O_DIRECTORY 1건만 남았다.
+- GPS 시험 수정: test_vision_metadata의 그림 잡음을 고정해 압축 데이터의 우연한 일치로 실패하지 않게 했다. 실제 위치 정보가 있는 파일에도 나타나지 않는 GPS 글자 검사는 뺐다. 원본 유출과 위치 블록만 남는 유출을 일부러 만들면 각각 15건 모두 실패하는 것을 확인했다.
+- 남은 범위: 외부 전송 금지(allowedEgress)는 Bridge로 전달되지 않아 Eoul 판정이 유일한 차단이다. Eoul 회신(로컬 시험, Eoul도 병합·배포 전): Bridge 호출 수는 GLOBAL·INTERNAL 허용이 1건, KR·CONFIDENTIAL·RESTRICTED·egress 금지·media-bridge 불허·image_to_text 불허가 각각 0건이다. 이 수치는 Eoul이 보고한 것이며 여기서 다시 실행하지 않았다. 두 프로그램을 이은 시험은 아직 없다. /v1/prepare와 MCP v1(/mcp)도 지역을 대조하지 않으며 이번에 고치지 않았다. 운영에서의 확인은 하지 않았다.
+- 다음 순서: 승인 후 병합하고 Data와 Control을 함께 배포한 뒤 Eoul에 알린다. Eoul은 그전까지 직접 이미지 경로를 켜지 않는다.
+- 검증 근거: 추가 직전 WORK_STATUS 199784 bytes, SHA256 928633DD46ECB7763C418E50E45ACDAD4360825E2AF378DC52C04C217FAB5D84.

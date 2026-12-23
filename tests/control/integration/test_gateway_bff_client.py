@@ -3,6 +3,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from media_bridge.media_policy import V2Settings
 from media_bridge_control.gateway_client import HttpGatewayClient
 from media_bridge_gateway.app import build_gateway_app
 from media_bridge_gateway.rate_limit import CredentialRouteRateLimiter
@@ -36,7 +37,9 @@ async def test_control_bff_client_uses_actual_gateway_prepare_and_opt_in_respons
     tmp_path: Path,
 ) -> None:
     runtime, downstream, asset_store = build_test_runtime(tmp_path)
+    settings = V2Settings("GLOBAL", "INTERNAL")
     app = build_gateway_app(
+        v2_settings=settings,
         runtime=runtime,
         asset_store=asset_store,
         rate_limiter=CredentialRouteRateLimiter(
@@ -46,7 +49,9 @@ async def test_control_bff_client_uses_actual_gateway_prepare_and_opt_in_respons
             idle_ttl_seconds=60,
         ),
     )
-    client = HttpGatewayClient(transport=httpx.ASGITransport(app=app))
+    client = HttpGatewayClient(
+        transport=httpx.ASGITransport(app=app), media_settings=settings
+    )
     base_url = "https://gateway.test"
 
     status = await client.status(base_url=base_url, credential=TEST_RAW_CREDENTIAL)

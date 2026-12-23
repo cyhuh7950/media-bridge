@@ -7,7 +7,7 @@ import base64
 import binascii
 import hashlib
 import secrets
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -28,12 +28,10 @@ from media_bridge.contracts_v2 import (
 )
 from media_bridge.contracts_v2 import MediaBridgeV2ErrorCode as Code
 from media_bridge.mcp_v2_server import schema_digest
+from media_bridge.media_policy import V2Settings, v2_settings_from_environment
 from media_bridge.service import MediaBridgeService
 
 BACKEND_ID = "media-bridge"
-REGION_ENV = "MEDIA_BRIDGE_V2_REGION"
-GRADE_ENV = "MEDIA_BRIDGE_V2_SECURITY_GRADE"
-SECURITY_GRADES = ("PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED")
 
 _IMAGE_SIGNATURES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a")
 _PLACEHOLDER = "￼"
@@ -48,22 +46,6 @@ _FAILURES: dict[str, tuple[Literal["BLOCKED", "FAILED"], Code]] = {
     "vision_failed": ("FAILED", Code.VISION_BACKEND_FAILED),
     "sanitization_failed": ("FAILED", Code.SANITIZATION_FAILED),
 }
-
-
-@dataclass(frozen=True)
-class V2Settings:
-    """Where this installation processes media; unset values deny every conversion."""
-
-    region: str | None
-    security_grade: str | None
-
-
-def v2_settings_from_environment(environment: Mapping[str, str]) -> V2Settings:
-    region = environment.get(REGION_ENV, "").strip() or None
-    grade = environment.get(GRADE_ENV, "").strip() or None
-    if grade is not None and grade not in SECURITY_GRADES:
-        raise ValueError(f"{GRADE_ENV} must be one of {', '.join(SECURITY_GRADES)}")
-    return V2Settings(region, grade)
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,13 +184,8 @@ class V2Preparer:
 
     def _policy_allows(self, request: InteropV2Request) -> bool:
         policy = request.transformation_policy
-        region, grade = self._settings.region, self._settings.security_grade
         return (
-            region is not None
-            and grade in SECURITY_GRADES
-            and policy.region == region
-            and policy.security_grade in SECURITY_GRADES
-            and SECURITY_GRADES.index(policy.security_grade) <= SECURITY_GRADES.index(grade)
+            self._settings.allows(policy.region, policy.security_grade)
             and "text" in policy.allowed_output_modalities
             and policy.profile == "default"
             and BACKEND_ID in policy.backend_allowlist
