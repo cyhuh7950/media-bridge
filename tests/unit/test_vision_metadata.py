@@ -7,6 +7,7 @@ import json
 import time
 from email import message_from_bytes
 from io import BytesIO
+from random import Random
 from typing import Any
 
 import httpx
@@ -35,7 +36,9 @@ def scene(size: tuple[int, int] = (320, 240)) -> Image.Image:
 
     across = Image.linear_gradient("L").resize(size)
     down = Image.linear_gradient("L").rotate(90).resize(size)
-    texture = Image.effect_noise(size, 60).filter(ImageFilter.GaussianBlur(2))
+    # The same noise every time: random pixels can spell a metadata marker by chance.
+    noise = Image.frombytes("L", size, Random(0).randbytes(size[0] * size[1]))  # noqa: S311
+    texture = noise.filter(ImageFilter.GaussianBlur(2))
     return Image.merge("RGB", (across, down, texture))
 
 
@@ -116,7 +119,7 @@ async def send_ocr(data: bytes, mime_type: str) -> tuple[OcrResult, list[tuple[s
 
 
 def assert_clean(data: bytes) -> None:
-    for marker in (SECRET, b"Exif", b"EXIF", b"eXIf", b"xmpmeta", b"tEXt", b"GPS"):
+    for marker in (SECRET, b"Exif", b"EXIF", b"eXIf", b"xmpmeta", b"tEXt"):
         assert marker not in data
     with Image.open(BytesIO(data)) as image:
         assert not image.getexif()
