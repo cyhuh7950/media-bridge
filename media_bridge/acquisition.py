@@ -9,6 +9,7 @@ import inspect
 import ipaddress
 import os
 import socket
+import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from io import BytesIO
@@ -27,6 +28,9 @@ from media_bridge.contracts import (
     MediaPart,
     UrlSource,
 )
+
+# An opened image can take hundreds of megabytes, so few are open at once in this process.
+OPEN_IMAGE_SLOTS = threading.BoundedSemaphore(2)
 
 
 class AcquisitionError(RuntimeError):
@@ -265,7 +269,7 @@ class MediaAcquirer:
         """Conversion providers do not read GIF."""
         output = BytesIO()
         try:
-            with Image.open(BytesIO(data)) as image:
+            with OPEN_IMAGE_SLOTS, Image.open(BytesIO(data)) as image:
                 image.convert("RGBA").save(output, format="PNG")
         except (OSError, ValueError) as error:
             raise AcquisitionError("image content is malformed") from error

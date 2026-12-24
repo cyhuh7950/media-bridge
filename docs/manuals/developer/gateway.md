@@ -60,6 +60,9 @@ selector, HMAC digest, scopes, expiry, revoked 정보만 들어간다. 원문은
   `previous_response_id`와 함께 보내면 `unsafe_history_media`로 거부한다.
 - image/PDF는 대화 전체에서 32개까지다. 이전 image도 요청마다 다시 변환하므로 비용과
   시간이 매번 든다. 하나라도 변환하지 못하면 요청 전체를 거부한다.
+- image/PDF는 요청마다 4개까지 동시에 변환하고 결과는 원래 순서대로 넣는다. 하나가
+  실패하면 새 호출을 시작하지 않고, 이미 보낸 호출은 끝까지 기다려 정산한다. PDF 한 개의
+  쪽들은 차례로 변환한다. `/mcp/v2`는 견적 순서대로 정산하므로 한 장씩 처리한다.
 - Vision passthrough도 exact active capability와 PDF verified flag를 요구한다.
 - `previous_response_id`는 Gateway가 성공 뒤 저장한 같은 credential·tenant의 sanitized
   state만 참조한다. 변환이 끝나 원본 media/reference가 0개인 state는 media-tainted가

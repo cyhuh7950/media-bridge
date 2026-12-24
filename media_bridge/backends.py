@@ -19,6 +19,8 @@ import httpx
 from PIL import Image, ImageOps
 from PIL.JpegImagePlugin import JpegImageFile
 
+from media_bridge.acquisition import OPEN_IMAGE_SLOTS
+
 
 class BackendStatus(StrEnum):
     SUCCESS = "success"
@@ -205,6 +207,11 @@ def _outgoing_image(data: bytes) -> tuple[bytes, str]:
     Raises when the image cannot be read: the original must never be sent instead.
     """
 
+    with OPEN_IMAGE_SLOTS:
+        return _rebuilt_image(data)
+
+
+def _rebuilt_image(data: bytes) -> tuple[bytes, str]:
     with _open_image(data) as image:
         if max(image.size) <= _VISION_MAX_SIDE:
             cleaned, mime_type = _without_metadata(image)
@@ -226,7 +233,7 @@ def image_without_metadata(data: bytes) -> tuple[bytes, str]:
     """Clean an image at full size, so small text stays readable."""
 
     try:
-        with _open_image(data) as image:
+        with OPEN_IMAGE_SLOTS, _open_image(data) as image:
             return _without_metadata(image)
     except Exception as error:  # Damaged files raise many different error types.
         raise ValueError("image cannot be read") from error
