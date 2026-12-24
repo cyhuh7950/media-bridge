@@ -24,6 +24,8 @@ from media_bridge.responses_state import ResponsesStateRecord
 
 _IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 _PDF_MIME = "application/pdf"
+_MAX_CONVERSATION_MEDIA = 32
+ConversionProfile = Literal["generic", "error_screenshot", "document"]
 
 
 class ResponsesNormalizationError(ValueError):
@@ -34,11 +36,21 @@ class ResponsesNormalizationError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
+class EarlierMediaMessage:
+    """An earlier user message whose media must become text before it is sent."""
+
+    index: int
+    content: list[TextPart | MediaPart]
+    conversion_profile: ConversionProfile
+
+
+@dataclass(frozen=True, slots=True)
 class NormalizedResponsesRequest:
     request: PrepareForModelRequest
     current_user_text: str
     input_had_media: bool
     previous_state: ResponsesStateRecord | None
+    earlier_media: tuple[EarlierMediaMessage, ...] = ()
 
 
 def _raise(code: str, message: str) -> NoReturn:
@@ -193,9 +205,49 @@ def _current_content(value: object) -> tuple[list[TextPart | MediaPart], str]:
     return parts, "\n".join(text_sections).strip()
 
 
-def _select_current_input(value: object) -> tuple[object, list[object]]:
+def _user_message_content(message: dict[str, Any]) -> object:
+    allowed = {"id", "type", "status", "role", "content"}
+    if not set(message).issubset(allowed) or message.get("type") not in {None, "message"}:
+        _raise("invalid_request", "User message is malformed.")
+    if message.get("id") is not None and not isinstance(message.get("id"), str):
+        _raise("invalid_request", "User message is malformed.")
+    if message.get("status") not in {None, "in_progress", "completed"}:
+        _raise("invalid_request", "User message is malformed.")
+    if "content" not in message:
+        _raise("current_user_required", "Current user input is required.")
+    return message["content"]
+
+
+def _profile(parts: list[TextPart | MediaPart]) -> ConversionProfile:
+    has_pdf = any(isinstance(part, MediaPart) and part.media_type == "pdf" for part in parts)
+    return "document" if has_pdf else "generic"
+
+
+def _count_media(parts: list[TextPart | MediaPart]) -> int:
+    return sum(isinstance(part, MediaPart) for part in parts)
+
+
+def _earlier_media(value: object, current_index: int) -> tuple[EarlierMediaMessage, ...]:
+    """Accept earlier media only as attachments that a user message carries."""
+
+    earlier: list[EarlierMediaMessage] = []
+    for index, item in enumerate(cast(list[object], value)):
+        if index == current_index or not _contains_media_reference(item):
+            continue
+        parts: list[TextPart | MediaPart] = []
+        if isinstance(item, dict) and item.get("role") == "user":
+            parts, _ = _current_content(_user_message_content(cast(dict[str, Any], item)))
+        if not _count_media(parts):
+            _raise("unsafe_history_media", "Media in Responses history is not permitted.")
+        earlier.append(EarlierMediaMessage(index, parts, _profile(parts)))
+    return tuple(earlier)
+
+
+def _select_current_input(
+    value: object,
+) -> tuple[object, list[object], tuple[EarlierMediaMessage, ...]]:
     if isinstance(value, str):
-        return value, []
+        return value, [], ()
     if not isinstance(value, list) or not value:
         _raise("current_user_required", "Current user input is required.")
     user_indices = [
@@ -207,21 +259,10 @@ def _select_current_input(value: object) -> tuple[object, list[object]]:
         _raise("current_user_required", "Current user input is required.")
     current_index = user_indices[-1]
     history = [item for index, item in enumerate(value) if index != current_index]
-    if any(_contains_media_reference(item) for item in history):
-        _raise("unsafe_history_media", "Media in Responses history is not permitted.")
     current = value[current_index]
     if not isinstance(current, dict):  # pragma: no cover - selected above
         _raise("invalid_request", "Current user input is malformed.")
-    allowed = {"id", "type", "status", "role", "content"}
-    if not set(current).issubset(allowed) or current.get("type") not in {None, "message"}:
-        _raise("invalid_request", "Current user message is malformed.")
-    if current.get("id") is not None and not isinstance(current.get("id"), str):
-        _raise("invalid_request", "Current user message is malformed.")
-    if current.get("status") not in {None, "in_progress", "completed"}:
-        _raise("invalid_request", "Current user message is malformed.")
-    if "content" not in current:
-        _raise("current_user_required", "Current user input is required.")
-    return current["content"], history
+    return _user_message_content(current), history, _earlier_media(value, current_index)
 
 
 def normalize_responses_request(
@@ -248,9 +289,17 @@ def normalize_responses_request(
 
     if "input" not in request_payload:
         _raise("current_user_required", "Current user input is required.")
-    selected_input, _history = _select_current_input(request_payload["input"])
     try:
+        selected_input, _history, earlier_media = _select_current_input(request_payload["input"])
+        if state is not None and earlier_media:
+            # The stored state replaces the earlier turns, so this media would be lost.
+            _raise("unsafe_history_media", "Media in Responses history is not permitted.")
         current_parts, current_user_text = _current_content(selected_input)
+        media_count = _count_media(current_parts) + sum(
+            _count_media(message.content) for message in earlier_media
+        )
+        if media_count > _MAX_CONVERSATION_MEDIA:
+            _raise("invalid_request", "The conversation contains too many media items.")
         # A tool round trip uses a full client-supplied, text-only conversation.
         # Its most recent output must also respect the text-part boundary.
         if state is None:
@@ -268,18 +317,10 @@ def normalize_responses_request(
         if state is not None and state.sanitized_text:
             content.append(TextPart(text=state.sanitized_text))
         content.extend(current_parts)
-        conversion_profile: Literal["generic", "error_screenshot", "document"] = (
-            "document"
-            if any(
-                isinstance(part, MediaPart) and part.media_type == "pdf"
-                for part in current_parts
-            )
-            else "generic"
-        )
         request = PrepareForModelRequest(
             content=content,
             target=target,
-            conversion_profile=conversion_profile,
+            conversion_profile=_profile(current_parts),
         )
     except ValidationError:
         _raise("invalid_request", "Responses request fields are invalid.")
@@ -287,6 +328,7 @@ def normalize_responses_request(
     return NormalizedResponsesRequest(
         request=request,
         current_user_text=current_user_text,
-        input_had_media=any(isinstance(part, MediaPart) for part in current_parts),
+        input_had_media=media_count > 0,
         previous_state=state,
+        earlier_media=earlier_media,
     )

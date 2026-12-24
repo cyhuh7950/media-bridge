@@ -22,7 +22,7 @@ from media_bridge.contracts_v2 import (
     V2Error,
 )
 from media_bridge.detector import detect_media
-from media_bridge.gate import DownstreamPayload, PreRequestGate
+from media_bridge.gate import DownstreamPayload, GateFailureError, PreRequestGate
 from media_bridge.idempotency import IdempotencyStore
 from media_bridge.interop_v2 import (
     ReceiptValidationError,
@@ -103,6 +103,7 @@ def _build_downstream_payload(
     raw_payload: dict[str, Any],
     normalized: NormalizedResponsesRequest,
     prepared: DownstreamPayload,
+    earlier_texts: dict[int, str],
 ) -> dict[str, Any]:
     if not normalized.input_had_media and normalized.previous_state is None:
         rebuilt = copy.deepcopy(raw_payload)
@@ -118,21 +119,24 @@ def _build_downstream_payload(
     }
     rebuilt["model"] = prepared.target_id
     rebuilt["input"] = _rebuilt_input(prepared)
-    if normalized.input_had_media and normalized.previous_state is None:
-        original_input = raw_payload.get("input")
-        if isinstance(original_input, list) and any(
-            isinstance(item, dict) and item.get("type") in {"function_call", "function_call_output"}
-            for item in original_input
-        ):
-            # Retain only history already checked by the normalizer. Replace the
-            # current user media with the gate-produced content, before sealing.
-            items = copy.deepcopy(original_input)
+    original_input = raw_payload.get("input")
+    if normalized.previous_state is None and isinstance(original_input, list):
+        # Keep the turns already checked by the normalizer. Every message that carried
+        # media is replaced with its gate-produced content before sealing.
+        items = copy.deepcopy(original_input)
+        for index, text in earlier_texts.items():
+            items[index] = {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": text}],
+            }
+        if any(isinstance(part, MediaPart) for part in normalized.request.content):
             current_index = max(
                 index for index, item in enumerate(items)
                 if isinstance(item, dict) and item.get("role") == "user"
             )
             items[current_index:current_index + 1] = rebuilt["input"]
-            rebuilt["input"] = items
+        rebuilt["input"] = items
     return rebuilt
 
 
@@ -231,12 +235,28 @@ class GatewayTransaction:
             )
 
         prepared = outcome.prepared
+        earlier_texts: dict[int, str] = {}
+        try:
+            for message in normalized.earlier_media:
+                converted = await self._gate.extract_context(
+                    list(message.content),
+                    conversion_profile=message.conversion_profile,
+                    tenant_id=tenant_id,
+                )
+                earlier_texts[message.index] = converted.structured_context
+        except GateFailureError as failure:
+            return _blocked(failure.code, failure.safe_message)
+        except Exception:
+            return _blocked("preprocessing_failed", "Media preprocessing failed safely.")
+
         try:
             self._receipt_signer.verify(prepared.receipt, expected=prepared.binding)
             if not isinstance(payload, dict):
                 raise TypeError
             raw_payload = cast(dict[str, Any], payload)
-            downstream_payload = _build_downstream_payload(raw_payload, normalized, prepared)
+            downstream_payload = _build_downstream_payload(
+                raw_payload, normalized, prepared, earlier_texts
+            )
             input_digest = digest_gateway_payload(raw_payload)
             request_nonce = secrets.token_urlsafe(18)
             output_digest = digest_gateway_payload(

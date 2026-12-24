@@ -55,6 +55,11 @@ selector, HMAC digest, scopes, expiry, revoked 정보만 들어간다. 원문은
 - `model`은 registry의 exact ID여야 한다.
 - 문자열 input 또는 제한된 user message/content만 허용한다.
 - image/PDF는 검증된 data URI 또는 tenant asset 경계를 통해 획득한다.
+- 이전 대화의 image/PDF는 user message에 있을 때만 받는다. 있던 자리에서 텍스트로
+  바꾸고 나머지 대화는 그대로 전달한다. 다른 role이나 tool 결과에 있거나
+  `previous_response_id`와 함께 보내면 `unsafe_history_media`로 거부한다.
+- image/PDF는 대화 전체에서 32개까지다. 이전 image도 요청마다 다시 변환하므로 비용과
+  시간이 매번 든다. 하나라도 변환하지 못하면 요청 전체를 거부한다.
 - Vision passthrough도 exact active capability와 PDF verified flag를 요구한다.
 - `previous_response_id`는 Gateway가 성공 뒤 저장한 같은 credential·tenant의 sanitized
   state만 참조한다. 변환이 끝나 원본 media/reference가 0개인 state는 media-tainted가
