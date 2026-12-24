@@ -211,6 +211,31 @@ def test_gateway_process_factory_builds_from_strict_environment(
     assert list((tmp_path / "assets").iterdir()) == []
 
 
+@pytest.mark.parametrize(("value", "expected"), [(None, 4), ("1", 1), ("16", 16)])
+def test_number_of_parallel_conversions_is_a_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str | None, expected: int
+) -> None:
+    _install_valid_gateway_environment(tmp_path, monkeypatch)
+    if value is not None:
+        monkeypatch.setenv("MEDIA_BRIDGE_PARALLEL_MEDIA", value)
+
+    process = build_gateway_process_from_environment()
+
+    assert process.runtime.current().gate.parallel_media == expected
+    asyncio.run(process.close())
+
+
+@pytest.mark.parametrize("value", ["0", "17", "many"])
+def test_unusable_number_of_parallel_conversions_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    _install_valid_gateway_environment(tmp_path, monkeypatch)
+    monkeypatch.setenv("MEDIA_BRIDGE_PARALLEL_MEDIA", value)
+
+    with pytest.raises(GatewayConfigurationError, match="MEDIA_BRIDGE_PARALLEL_MEDIA"):
+        build_gateway_process_from_environment()
+
+
 def test_vision_provider_details_come_from_database_not_environment(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

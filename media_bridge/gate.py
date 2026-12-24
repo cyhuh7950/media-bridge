@@ -37,10 +37,18 @@ from media_bridge.sanitizer import sanitize_model_text
 from media_bridge.workspace import CleanupError, TemporaryMediaWorkspace
 
 ConversionProfile = Literal["generic", "error_screenshot", "document"]
-# How many media items of one request are converted at the same time.
-_PARALLEL_MEDIA = 4
+# How many media items of one request are converted at the same time unless configured.
+DEFAULT_PARALLEL_MEDIA = 4
+
+
+class Departure(Protocol):
+    def is_set(self) -> bool: ...
+
+
 # Set once the caller of the current request has disconnected, so nobody will read the result.
-caller_gone: ContextVar[asyncio.Event | None] = ContextVar("caller_gone", default=None)
+caller_gone: ContextVar[Departure | None] = ContextVar("caller_gone", default=None)
+# Which media item of the request, counted from zero, the current backend call belongs to.
+current_media_position: ContextVar[int | None] = ContextVar("media_position", default=None)
 # The event loop keeps only weak references to tasks; these may outlive a cancelled request.
 _conversions: set[asyncio.Task[None]] = set()
 
@@ -139,8 +147,10 @@ class PreRequestGate:
         workspace_factory: Callable[[], TemporaryMediaWorkspace] | None = None,
         pdf_renderer: PdfPageRenderer | None = None,
         now: Callable[[], datetime] | None = None,
+        parallel_media: int = DEFAULT_PARALLEL_MEDIA,
     ) -> None:
         self._registry = registry
+        self.parallel_media = parallel_media
         self._acquirer = acquirer
         self._ocr_backend = ocr_backend
         self._vision_backend = vision_backend
@@ -312,6 +322,7 @@ class PreRequestGate:
                 if position is None or job is None:
                     return
                 part, number, profile = job
+                current_media_position.set(position)
                 try:
                     converted[position] = await self._convert_media(
                         part, number, profile, tenant_id=tenant_id, stopped=stopped
@@ -321,7 +332,7 @@ class PreRequestGate:
                 except Exception as failure:
                     failures[position] = failure
 
-        workers = [asyncio.create_task(work()) for _ in range(min(_PARALLEL_MEDIA, len(jobs)))]
+        workers = [asyncio.create_task(work()) for _ in range(min(self.parallel_media, len(jobs)))]
         for worker in workers:
             _conversions.add(worker)
             worker.add_done_callback(_conversions.discard)

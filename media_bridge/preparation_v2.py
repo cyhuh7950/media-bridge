@@ -14,7 +14,7 @@ from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any, Literal
 
-from media_bridge.contracts import Base64Source, ExtractImageContextRequest, MediaPart
+from media_bridge.contracts import Base64Source, MediaPart
 from media_bridge.contracts_v2 import (
     BackendEvidence,
     InformationLossEvidence,
@@ -27,6 +27,7 @@ from media_bridge.contracts_v2 import (
     V2Error,
 )
 from media_bridge.contracts_v2 import MediaBridgeV2ErrorCode as Code
+from media_bridge.gate import Departure, GateFailureError, caller_gone
 from media_bridge.mcp_v2_server import schema_digest
 from media_bridge.media_policy import V2Settings, v2_settings_from_environment
 from media_bridge.service import MediaBridgeService
@@ -55,9 +56,27 @@ class _ConvertedImage:
     description: str
 
 
+class _Callers:
+    """Everyone waiting for one conversion; once all have left, the conversion stays stopped."""
+
+    def __init__(self) -> None:
+        self._waiting: list[Departure | None] = []
+        self._gone = False
+
+    def join(self, caller: Departure | None) -> None:
+        self._waiting.append(caller)
+
+    def is_set(self) -> bool:
+        self._gone = self._gone or all(
+            caller is not None and caller.is_set() for caller in self._waiting
+        )
+        return self._gone
+
+
 @dataclass(slots=True)
 class _Entry:
     fingerprint: str
+    callers: _Callers
     task: asyncio.Task[InteropV2Result]
     expires_at: datetime | None = None
 
@@ -82,15 +101,25 @@ class V2Preparer:
         key = (tenant_id, request.idempotency_key)
         fingerprint = hashlib.sha256(request.model_dump_json().encode()).hexdigest()
         entry = self._entries.get(key)
+        if entry is not None and not entry.task.done() and entry.callers.is_set():
+            entry = None
         if entry is None:
             held = sum(1 for tenant, _key in self._entries if tenant == tenant_id)
             if len(self._entries) >= _MAX_ENTRIES or held >= _MAX_ENTRIES_PER_TENANT:
                 return _stopped(request, "BLOCKED", Code.POLICY_DENIED, retryable=True)
-            entry = _Entry(fingerprint, asyncio.create_task(self._guarded(request, tenant_id)))
+            callers = _Callers()
+            callers.join(caller_gone.get())
+            entry = _Entry(
+                fingerprint,
+                callers,
+                asyncio.create_task(self._guarded(request, tenant_id, callers)),
+            )
             self._entries[key] = entry
             entry.task.add_done_callback(partial(self._retain, key, entry))
         elif not secrets.compare_digest(entry.fingerprint, fingerprint):
             return _stopped(request, "BLOCKED", Code.POLICY_DENIED)
+        else:
+            entry.callers.join(caller_gone.get())
         return await asyncio.shield(entry.task)
 
     def _retain(
@@ -111,7 +140,10 @@ class V2Preparer:
             if entry.expires_at is not None and entry.expires_at <= now:
                 del self._entries[key]
 
-    async def _guarded(self, request: InteropV2Request, tenant_id: str) -> InteropV2Result:
+    async def _guarded(
+        self, request: InteropV2Request, tenant_id: str, callers: _Callers
+    ) -> InteropV2Result:
+        caller_gone.set(callers)
         try:
             return await self._prepare(request, tenant_id)
         except Exception:
@@ -147,7 +179,8 @@ class V2Preparer:
         if target_index is None:
             return _stopped(request, "BLOCKED", Code.MEDIA_UNSUPPORTED)
         # Check every image first, so a bad one cannot waste paid conversions of the others.
-        sources: list[tuple[str, str]] = []
+        images: list[MediaPart] = []
+        digests: list[str] = []
         for asset in request.assets:
             if asset.inline_base64 is None or asset.digest is None:
                 return _stopped(request, "BLOCKED", Code.MEDIA_UNSUPPORTED)
@@ -159,27 +192,26 @@ class V2Preparer:
                 return _stopped(request, "BLOCKED", Code.SIZE_LIMIT_EXCEEDED)
             if not _is_image(data) or _digest(data) != asset.digest:
                 return _stopped(request, "BLOCKED", Code.MEDIA_UNSUPPORTED)
-            sources.append((asset.inline_base64, asset.digest))
+            images.append(
+                MediaPart(media_type="image", source=Base64Source(data=asset.inline_base64))
+            )
+            digests.append(asset.digest)
 
-        converted: list[_ConvertedImage] = []
-        for encoded, digest in sources:
-            extracted = await self._service_provider().extract_image_context(
-                ExtractImageContextRequest(
-                    content=[MediaPart(media_type="image", source=Base64Source(data=encoded))],
-                    conversion_profile="generic",
-                ),
-                tenant_id=tenant_id,
+        try:
+            contexts = await self._service_provider().extract_images_apart(
+                images, tenant_id=tenant_id
             )
-            if extracted.status != "converted" or not extracted.original_image_removed:
-                error = extracted.error.code if extracted.error is not None else ""
-                status, code = _FAILURES.get(error, ("FAILED", Code.MEDIA_UNSUPPORTED))
-                return _stopped(request, status, code)
-            image = _ConvertedImage(
-                digest, extracted.ocr_text or "", extracted.visual_description or ""
+        except GateFailureError as failure:
+            status, code = _FAILURES.get(failure.code, ("FAILED", Code.MEDIA_UNSUPPORTED))
+            return _stopped(
+                request, status, code, retryable=failure.code == "caller_disconnected"
             )
-            if not (image.ocr_text or image.description):
-                return _stopped(request, "FAILED", Code.OCR_FAILED)
-            converted.append(image)
+        converted = [
+            _ConvertedImage(digest, context.ocr_text, context.visual_description)
+            for digest, context in zip(digests, contexts, strict=True)
+        ]
+        if not all(image.ocr_text or image.description for image in converted):
+            return _stopped(request, "FAILED", Code.OCR_FAILED)
         return self._prepared(request, target_index, converted)
 
     def _policy_allows(self, request: InteropV2Request) -> bool:

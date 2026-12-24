@@ -22,6 +22,7 @@ from media_bridge.backends import (
     VisionResult,
     vision_output_limit,
 )
+from media_bridge.gate import current_media_position
 from media_bridge_control.db import Database
 from media_bridge_control.models import (
     BridgeAccountedRequest,
@@ -118,6 +119,21 @@ def price_stage(
     }
 
 
+def _quoted_place(
+    claim: BridgeAccountedRequest, stage: dict[str, Any] | None, position: int | None
+) -> int:
+    """The place, counted from one, that the quote gives this stage of this image."""
+    stages = claim.price_stages
+    binding = (claim.quote_payload or {}).get("binding") or {}
+    per_image = len(stages) // (binding.get("asset_count") or 1)
+    if position is not None and position >= 0 and per_image:
+        first = position * per_image
+        for place in range(first, min(first + per_image, len(stages))):
+            if stages[place] == stage:
+                return place + 1
+    raise ValueError("accounted provider replay rejected")
+
+
 class ProviderAttemptWriter:
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -129,8 +145,13 @@ class ProviderAttemptWriter:
         provider_id: str,
         model_id: str,
         data: bytes,
+        *,
+        position: int | None = None,
     ) -> AttemptReservation:
-        """Commit an attempt before invoking the backend. No DB lock spans provider I/O."""
+        """Commit an attempt before invoking the backend. No DB lock spans provider I/O.
+
+        ``position`` counts the images of the request from zero; a quoted request needs it.
+        """
         with self._database.session() as session:
             budget = session.get(BridgeTenantBudget, context.tenant_id, with_for_update=True)
             claim = (
@@ -211,26 +232,23 @@ class ProviderAttemptWriter:
                 or row.mode != context.mode
             ):
                 raise ValueError("conversion accounting scope conflict")
-            sequence = (
-                session.scalar(
-                    select(func.max(BridgeProviderAttempt.sequence)).where(
-                        BridgeProviderAttempt.conversion_request_id == row.id
-                    )
-                )
-                or 0
+            used = select(BridgeProviderAttempt.sequence).where(
+                BridgeProviderAttempt.conversion_request_id == row.id
             )
-            # Each quoted stage is spent once, in the quoted order, image after image.
-            if claim is not None and (
-                sequence >= len(claim.price_stages)
-                or claim.price_stages[sequence] != expected_stage
-            ):
-                raise ValueError("accounted provider replay rejected")
+            if claim is None:
+                sequence = (session.scalar(select(func.max(used.subquery().c.sequence))) or 0) + 1
+            else:
+                # Images run side by side, so each call takes the quoted place of its own
+                # image and stage, and every place is spent at most once.
+                sequence = _quoted_place(claim, expected_stage, position)
+                if sequence in set(session.scalars(used)):
+                    raise ValueError("accounted provider replay rejected")
             attempt_id = uuid4()
             session.add(
                 BridgeProviderAttempt(
                     id=attempt_id,
                     conversion_request_id=row.id,
-                    sequence=sequence + 1,
+                    sequence=sequence,
                     stage=stage,
                     provider_id=provider_id,
                     model_id=model_id,
@@ -415,7 +433,8 @@ class RecordedOcrBackend:
             return OcrResult(BackendStatus.FAILURE, error_code="accounting_context_missing")
         try:
             attempt = await asyncio.to_thread(
-                self._writer.start, context, "OCR", self._provider_id, "document-parse", data
+                self._writer.start, context, "OCR", self._provider_id, "document-parse", data,
+                position=current_media_position.get(),
             )
         except Exception:
             return OcrResult(BackendStatus.FAILURE, error_code="accounting_unavailable")
@@ -444,7 +463,8 @@ class RecordedVisionBackend:
             return VisionResult(BackendStatus.FAILURE, error_code="accounting_context_missing")
         try:
             attempt = await asyncio.to_thread(
-                self._writer.start, context, "VISION", self._provider_id, self._model_id, data
+                self._writer.start, context, "VISION", self._provider_id, self._model_id, data,
+                position=current_media_position.get(),
             )
         except Exception:
             return VisionResult(BackendStatus.FAILURE, error_code="accounting_unavailable")

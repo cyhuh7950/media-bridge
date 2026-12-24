@@ -147,6 +147,24 @@
 
 **제외:** `/mcp/v2` 취소와 지연, 실제 Claude Desktop 지연 측정, 실제 공급자를 쓰는 시험.
 
+### MB-V2-PARALLEL-1: `/mcp/v2` 동시 변환과 취소
+
+**설계 추적:** DESIGN §4.4. 검수·진행 기록은 WORK_STATUS의 `PMO-REVIEW MB-V2-PARALLEL-1`에 누적한다.
+
+**선행 작업:** MB-CANCEL-1(main 7cd521e, 운영 Data 배포 완료).
+
+**수정 대상:** `media_bridge/gate.py`, `media_bridge/service.py`, `media_bridge/preparation_v2.py`, `media_bridge_gateway/provider_accounting.py`, `media_bridge_gateway/accounted_v2.py`, `media_bridge_gateway/app.py`, `media_bridge_gateway/entrypoints.py`, `docs/manuals/developer/gateway.md`
+
+**RED:** 8장이 한 장씩만 처리되는 것, 변환 중 연결을 끊어도 8장을 모두 보내는 것, 실패·중단 영수증의 단계 자리가 견적과 맞아야 하는 것, 동시 변환 수를 설정할 수 없는 것을 실패하는 시험으로 고정한다.
+
+**GREEN:** 8장을 4장씩 변환하고 결과·영수증은 견적 순서다. 연결이 끊기면 새 호출 0건, 보낸 호출 SETTLED, 남은 예약 0, 임시 파일 0이고 영수증이 바로 조회된다. 시간 초과는 그 호출만 HOLD다. 모든 영수증이 Eoul의 자리별 검사 규칙을 통과한다. 같은 견적 단계를 두 번 쓰지 못한다. 기존 시험에 새 실패가 없다.
+
+**시험:** `tests/control/integration/test_accounted_parallel.py`, `tests/gateway/integration/test_mcp_v2_prepare.py`, `tests/gateway/integration/test_parallel_images.py`, 전체 시험. 환경은 임시 PostgreSQL 16, 실제 uvicorn 서버와 소켓, 가짜 공급자다. Eoul 검사 규칙은 eoul-gateway b1bae66e의 코드를 읽어 시험에 옮긴다.
+
+**배포·복귀:** 신산님 승인 뒤 Data만 교체한다. DB 변경은 없고 직전 이미지로 되돌린다.
+
+**제외:** 견적·표·영수증 계약 변경, Eoul 코드 변경, 실제 공급자와 실제 Claude Desktop 지연 측정(별도 승인).
+
 ## 4. 통합·branch·checkpoint
 
 각 Stage는 RED 테스트 → 최소 구현 → GREEN → 해당 범위 검증 → commit → SSH alias push 순서로 진행한다. branch는 최신 `origin/main`에서 하나만 만들고 `.worktree`에서 checkout한다. PR은 정확한 검증 commit으로만 생성하며, main 병합 후 merged-main smoke와 branch/worktree 삭제를 수행한다.

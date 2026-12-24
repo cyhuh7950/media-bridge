@@ -92,6 +92,23 @@ def request_binding(request: InteropV2Request) -> AccountingBinding:
     )
 
 
+def _never_sent(stage: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "attempt_id": uuid4().hex,
+        "stage": stage["stage"],
+        "provider_id": stage["provider_id"],
+        "model_id": stage["model_id"],
+        "price_version": stage["price_version"],
+        "state": "RELEASED",
+        "usage_status": "UNKNOWN",
+        "usage_digest": accounting_digest({}),
+        "reserved_micros": stage["reserved_micros"],
+        "calculated_micros": 0,
+        "retained_micros": 0,
+        "provider_billed_micros": None,
+    }
+
+
 class AccountedV2Service:
     def __init__(
         self,
@@ -108,6 +125,8 @@ class AccountedV2Service:
         self._key_id = bridge_key_id
         self._key = bridge_key
         self._ticket_keys = ticket_keys
+        # The event loop keeps only weak references to tasks; these may outlive their request.
+        self._settling: set[asyncio.Task[SignedAccountingEnvelope]] = set()
         self._providers: tuple[tuple[str, str, str], ...] = (
             ("OCR", ocr_provider, "document-parse"),
         )
@@ -270,6 +289,10 @@ class AccountedV2Service:
                 raise ValueError("accounted request still uncertain")
             attempts: list[dict[str, Any]] = []
             for attempt, allocation in rows:
+                # Attempts line up with the quoted stages one by one, so a stage that was
+                # skipped because the conversion stopped is listed as released at no cost.
+                while len(attempts) < attempt.sequence - 1:
+                    attempts.append(_never_sent(quote.price_stages[len(attempts)]))
                 usage = {
                     row.metric: row.value
                     for row in session.scalars(
@@ -422,27 +445,33 @@ class AccountedV2Service:
                 "result": None,
                 "receipt": previous["receipt"],
             }
-        token = current_provider_request.set(
-            ProviderRequestContext(
-                tenant_id=tenant_id,
-                request_id=claim_id.hex,
-                canonical_request_digest=binding.request_digest,
-                trace_digest=binding.trace_digest,
-                policy_version=policy_revision,
-                mode="accounted",
-                binding_digest=ticket.binding_digest,
-                accounted_id=claim_id,
-            )
+        context = ProviderRequestContext(
+            tenant_id=tenant_id,
+            request_id=claim_id.hex,
+            canonical_request_digest=binding.request_digest,
+            trace_digest=binding.trace_digest,
+            policy_version=policy_revision,
+            mode="accounted",
+            binding_digest=ticket.binding_digest,
+            accounted_id=claim_id,
         )
-        try:
+        result: InteropV2Result | None = None
+
+        async def convert_and_settle() -> SignedAccountingEnvelope:
+            nonlocal result
+            current_provider_request.set(context)
             result = await convert(request, tenant_id)
-        finally:
-            current_provider_request.reset(token)
-        signed_receipt = await asyncio.to_thread(self._finalize, claim_id, quote, ticket, result)
+            return await asyncio.to_thread(self._finalize, claim_id, quote, ticket, result)
+
+        # A cancelled request must still close its claim, or its reservation stays held.
+        settling = asyncio.create_task(convert_and_settle())
+        self._settling.add(settling)
+        settling.add_done_callback(self._settling.discard)
+        signed_receipt = await asyncio.shield(settling)
         return {
             "state": signed_receipt.payload["state"],
             "result": result.model_dump(mode="json")
-            if signed_receipt.payload["state"] == "PREPARED"
+            if result is not None and signed_receipt.payload["state"] == "PREPARED"
             else None,
             "receipt": signed_receipt.model_dump(mode="json"),
         }

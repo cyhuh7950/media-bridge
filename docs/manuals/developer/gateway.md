@@ -60,13 +60,17 @@ selector, HMAC digest, scopes, expiry, revoked 정보만 들어간다. 원문은
   `previous_response_id`와 함께 보내면 `unsafe_history_media`로 거부한다.
 - image/PDF는 대화 전체에서 32개까지다. 이전 image도 요청마다 다시 변환하므로 비용과
   시간이 매번 든다. 하나라도 변환하지 못하면 요청 전체를 거부한다.
-- image/PDF는 요청마다 4개까지 동시에 변환하고 결과는 원래 순서대로 넣는다. 하나가
-  실패하면 새 호출을 시작하지 않고, 이미 보낸 호출은 끝까지 기다려 정산한다. PDF 한 개의
-  쪽들은 차례로 변환한다. `/mcp/v2`는 견적 순서대로 정산하므로 한 장씩 처리한다.
+- image/PDF는 요청마다 `MEDIA_BRIDGE_PARALLEL_MEDIA`개(기본 4)까지 동시에 변환하고 결과는
+  원래 순서대로 넣는다. `/mcp/v2`도 같다. 하나가 실패하면 새 호출을 시작하지 않고, 이미 보낸 호출은 끝까지 기다려 정산한다. PDF 한 개의
+  쪽들은 차례로 변환한다.
 - 변환 중 client 연결이 끊기면(취소, 앞단 시간 초과) 남은 호출과 모델 요청을 보내지 않고,
   이미 보낸 호출의 정산과 임시 파일 삭제를 마친다. 공급자가 시간 초과로 답하지 않은 호출은
-  청구 여부를 알 수 없어 예약액을 `HOLD`로 남긴다. `/mcp/v2`는 예외로, 연결이 끊겨도
-  남은 이미지까지 변환하고 모두 정산한다.
+  청구 여부를 알 수 없어 예약액을 `HOLD`로 남긴다.
+- `/mcp/v2`의 견적 요청은 호출마다 견적에 있는 자기 이미지·단계의 자리를 한 번만 쓴다.
+  영수증의 `attempts`는 견적 단계와 순서가 같다. 중단되어 보내지 않은 앞 단계는 금액 0의
+  `RELEASED`로 적는다. 연결이 끊겨도 영수증을 만들고 쓰지 않은 예약을 바로 푼다. 같은 멱등
+  키로는 다시 변환하지 않는다. 견적 없는 `prepare_for_model`은 같은 키로 기다리는 요청자가
+  모두 떠났을 때만 멈춘다.
 - Vision passthrough도 exact active capability와 PDF verified flag를 요구한다.
 - `previous_response_id`는 Gateway가 성공 뒤 저장한 같은 credential·tenant의 sanitized
   state만 참조한다. 변환이 끝나 원본 media/reference가 0개인 state는 media-tainted가
@@ -111,6 +115,8 @@ selector, HMAC digest, scopes, expiry, revoked 정보만 들어간다. 원문은
   `MEDIA_BRIDGE_SOLAR_API_KEY` 또는 `_FILE`
 - listener: `MEDIA_BRIDGE_GATEWAY_HOST` 기본 `127.0.0.1`,
   `MEDIA_BRIDGE_GATEWAY_PORT` 기본 `8001`
+- 동시 변환 수: `MEDIA_BRIDGE_PARALLEL_MEDIA` 기본 `4`, `1`~`16`. 요청 하나에 적용하며 모든
+  변환 경로가 같이 쓴다. 공급자가 분당 한도로 거절(429)하면 낮춘다
 
 snapshot, asset root는 absolute non-symlink path여야 한다. downstream URL은 HTTPS 또는
 loopback HTTP의 정확한 `/v1/responses` 경로만 허용하고 redirect와 proxy environment를

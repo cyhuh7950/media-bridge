@@ -87,6 +87,7 @@ def live_gateway(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     providers: Providers,
+    **options: Any,
 ) -> Iterator[Gateway]:
     """A real server on a real socket: test clients never drop a connection."""
     media = tmp_path / "media"
@@ -105,12 +106,14 @@ def live_gateway(
         tmp_path,
         ocr=RecordedOcrBackend(ocr, writer, "ocr"),
         vision=RecordedVisionBackend(vision, writer, "vision", "vision-model"),
+        scopes=["mcp:invoke", "responses:invoke", "accounting:invoke"],
     )
     downstream.stream_release.set()
     app = build_gateway_app(
         runtime=runtime,
         asset_store=assets,
         v2_settings=GLOBAL,
+        **options,
         rate_limiter=CredentialRouteRateLimiter(
             capacity=100, refill_per_second=100, max_keys=100, idle_ttl_seconds=60
         ),
@@ -162,8 +165,10 @@ def body_for(route: str) -> dict[str, Any]:
     return conversation(route, [("user", "One", 5), ("user", "Two", IMAGES - 5)])
 
 
-def send_and_keep_open(port: int, route: str) -> socket.socket:
-    body = json.dumps(body_for(route)).encode()
+def send_and_keep_open(
+    port: int, route: str, payload: dict[str, Any] | None = None
+) -> socket.socket:
+    body = json.dumps(payload or body_for(route)).encode()
     headers = [
         ("Host", f"127.0.0.1:{port}"),
         ("Authorization", f"Bearer {TEST_RAW_CREDENTIAL}"),

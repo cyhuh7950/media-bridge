@@ -1184,3 +1184,17 @@ PMO-REVIEW MB-CANCEL-1 integration {"basis": "b47a676346b3fb0f1c8c3f85c6db255a4b
 - 미검증: 운영에서 실제로 연결을 끊은 이미지 요청, 실제 공급자로 하는 동시 변환, 실제 Claude Desktop 이미지 지연.
 - 남은 문제: /mcp/v2는 한 장씩 처리하고 연결이 끊겨도 끝까지 변환해 정산한다. 동시 변환 수 4는 설정이 아닌 코드 상수다. 지연 문제는 해결로 판정하지 않는다.
 - 검증 근거: 추가 직전 WORK_STATUS 229358 bytes, SHA256 CA9C6A05DB4213D618C6E71364E00F8B9DC3BAA448310E3481B3C316BEA59310.
+
+PMO-REVIEW MB-V2-PARALLEL-1 design {"basis": "0fd211e7ee51af6a7959875e84cd994366decc2080141a70d800151e3ffbfbd4", "reviewer": "어울(Claude Code, Project Main)", "checks": {"goal": ["PASS", "DESIGN §4.4", "Eoul 경로의 여러 장 처리 시간을 줄이고 떠난 요청의 비용을 멈추는 것을 결과로 정함"], "actions": ["PASS", "DESIGN §4.4 표", "견적 승인과 연결 끊기만 요청자에게 남고 동시 수 변경은 선택 사항"], "automation": ["PASS", "DESIGN §4.4 표 네 번째 열", "순서 맞춤, 중단, 정산, 영수증 발행을 제품이 처리"], "defaults": ["PASS", "DESIGN §4.4 세 번째 행", "설정이 없어도 4로 동작하고 근거와 한계, 1~16 범위를 적음"], "access": ["PASS", "DESIGN §4.4, accounted_v2.py _claim", "서명 견적·표와 권한 검사를 그대로 쓰고 견적 단계는 한 번만 사용"], "recovery": ["PASS", "DESIGN §4.4 표 다섯 번째 열", "영수증 조회, 새 키 재요청, HOLD, 429 대응을 적음"], "ui": ["N/A", "DESIGN §4.4", "화면이 없는 호출 경로"]}}
+
+PMO-REVIEW MB-V2-PARALLEL-1 plan {"basis": "5095a06a38bc69e981e605f792bf0cc25235e973e82ecabbc6d2a61913447de4", "reviewer": "어울(Claude Code, Project Main)", "checks": {"coverage": ["PASS", "WORK_PLAN MB-V2-PARALLEL-1", "설계의 세 상황이 각각 시험으로 이어짐"], "dependencies": ["PASS", "WORK_STATUS PMO-REVIEW MB-CANCEL-1", "선행 업무가 complete·merge 판정과 운영 배포까지 끝남"], "acceptance": ["PASS", "WORK_PLAN MB-V2-PARALLEL-1 GREEN", "호출 수, 정산 상태, 예약, 파일, 영수증 자리를 수치로 정함"], "tests": ["PASS", "WORK_PLAN MB-V2-PARALLEL-1 RED·시험", "순차 처리, 중단 안 됨, 자리 어긋남, 설정 없음을 먼저 실패로 확인"], "readiness": ["PASS", "2026-12-24 신산님 개선 진행 지시", "지연·취소·동시 수 설정을 함께 고치는 제안에 승인을 받음. 병합과 배포는 따로 승인받음"]}}
+
+### 2026-12-24 — MB-V2-PARALLEL-1: `/mcp/v2` 동시 변환과 취소(병합·배포 전)
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 지시("개선 진행")로 브랜치 claude/accounted-parallel-images에서 구현하고 시험했다. 커밋·PR·병합·배포는 하지 않았다. 다음은 신산님 승인 뒤 커밋, 구현·통합 검수 기록, PR, 병합, Data 배포다.
+- 변경: 여러 장을 한 번에 넘겨 기본 4장씩 동시에 변환한다. 호출마다 견적의 자기 이미지·단계 자리를 한 번만 쓴다. 연결이 끊기면 새 호출을 멈추고 보낸 호출을 정산한 뒤 영수증을 바로 만든다. 요청 작업이 서버 안에서 취소돼도 영수증을 끝까지 만든다. 동시 변환 수는 MEDIA_BRIDGE_PARALLEL_MEDIA(기본 4, 1~16)로 바꾼다.
+- 계약: 견적·표·영수증 형식은 그대로다. Eoul은 영수증의 n번째 호출이 견적의 n번째 단계인지 검사하므로, 보내지 않은 앞 단계를 금액 0의 RELEASED로 적는다. Eoul 코드는 바꾸지 않았다.
+- 검증: 수정 전 새 시험 14건이 실패했다. 그중 2건(함께 기다리는 요청자, 서버 안 취소)은 시험 자체의 오류도 있어 구현과 함께 고쳤으므로 수정 전 실패 근거로는 12건만 쓴다. 수정 후 전체 1033 PASS, 7 SKIP, 3 FAIL이며 실패 3건은 이전부터 있던 Windows os.O_DIRECTORY 문제다. Ruff와 mypy 오류 0. 8장 모의 비교(OCR 2.0초, 설명 1.27초로 고정)는 순차 29.31초, 동시 4장 9.0초였다.
+- 미검증: 실제 공급자의 동시 처리와 분당 한도, 실제 Claude Desktop 지연, 60초 안 완료. 모의 결과로 지연 해결을 판정하지 않는다. 영수증 자리 검사는 eoul-gateway b1bae66e의 규칙을 시험에 옮겨 확인했고 Eoul 실제 코드로 실행한 것은 아니다.
+- 동작 변화: 견적 없는 prepare_for_model은 요청자가 모두 떠나면 멈추므로, 끊긴 뒤 같은 키로 결과를 받아 가던 동작은 변환이 이미 끝난 경우에만 된다.
+- 검증 근거: 추가 직전 WORK_STATUS 233412 bytes, SHA256 1D4E1C06FE66491DF95C20D6450A7E3129ED2A7116CF5843B19CF108FD7B65BF.
