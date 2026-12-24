@@ -52,6 +52,8 @@ class GatewayPrepareClient:
         timeout_seconds: float = 15.0,
         max_response_bytes: int = 512 * 1024,
         transport: httpx.AsyncBaseTransport | None = None,
+        media_region: str | None = None,
+        media_security_grade: str | None = None,
     ) -> None:
         invalid_credential = (
             not credential.startswith("mbc_")
@@ -67,6 +69,15 @@ class GatewayPrepareClient:
         self._timeout = httpx.Timeout(timeout_seconds)
         self._max_response_bytes = max_response_bytes
         self._transport = transport
+        # The Gateway denies images and PDFs unless both are declared.
+        self._media_headers = (
+            {
+                "x-media-bridge-region": media_region,
+                "x-media-bridge-security-grade": media_security_grade,
+            }
+            if media_region is not None and media_security_grade is not None
+            else {}
+        )
 
     async def prepare(self, payload: dict[str, Any]) -> GatewayPrepareResponse:
         try:
@@ -81,6 +92,7 @@ class GatewayPrepareClient:
                     headers={
                         "authorization": f"Bearer {self._credential}",
                         "accept": "application/json",
+                        **self._media_headers,
                     },
                     json=payload,
                 )

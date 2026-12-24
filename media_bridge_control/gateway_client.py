@@ -130,6 +130,7 @@ class HttpGatewayClient:
             "POST",
             f"{base_url}/v1/prepare",
             credential=credential,
+            headers=self._media_headers,
             json_body=payload,
         )
         try:

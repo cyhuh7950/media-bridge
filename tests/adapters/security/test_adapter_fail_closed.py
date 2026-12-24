@@ -89,3 +89,34 @@ async def test_gateway_client_rejects_redirect_without_following_it() -> None:
         await client.prepare({"content": [{"type": "text", "text": "hello"}]})
 
     assert calls == ["https://bridge.example/v1/prepare"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ({"media_region": "GLOBAL", "media_security_grade": "INTERNAL"}, ["GLOBAL", "INTERNAL"]),
+        ({"media_region": "GLOBAL"}, [None, None]),
+        ({}, [None, None]),
+    ],
+)
+async def test_gateway_client_declares_configured_media_policy(
+    options: dict[str, str], expected: list[str | None]
+) -> None:
+    sent: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        names = ("x-media-bridge-region", "x-media-bridge-security-grade")
+        sent.extend(request.headers.get(name) for name in names)
+        return httpx.Response(500)
+
+    client = GatewayPrepareClient(
+        base_url="https://bridge.example",
+        credential="mbc_test-only-credential",
+        transport=httpx.MockTransport(handler),
+        **options,
+    )
+    with pytest.raises(GatewayPrepareError):
+        await client.prepare({"content": [{"type": "text", "text": "hello"}]})
+
+    assert sent == expected

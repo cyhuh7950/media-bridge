@@ -31,8 +31,10 @@ from media_bridge.contracts import (
     AnalyzeErrorImageResult,
     ExtractImageContextRequest,
     ExtractImageContextResult,
+    MediaPart,
     PrepareForModelRequest,
     PrepareForModelResult,
+    SafeError,
 )
 from media_bridge.contracts_v2 import (
     InteropV2Request,
@@ -41,7 +43,13 @@ from media_bridge.contracts_v2 import (
 )
 from media_bridge.mcp_server import build_mcp_server
 from media_bridge.mcp_v2_server import AccountingTools, build_mcp_v2_server
-from media_bridge.media_policy import GRADE_HEADER, REGION_HEADER, V2Settings
+from media_bridge.media_policy import (
+    GRADE_HEADER,
+    MEDIA_POLICY_DENIED_CODE,
+    MEDIA_POLICY_DENIED_MESSAGE,
+    REGION_HEADER,
+    V2Settings,
+)
 from media_bridge.openai_chat import (
     ChatNormalizationError,
     chat_request_to_responses,
@@ -79,6 +87,10 @@ current_generation: contextvars.ContextVar[GatewayGeneration | None] = contextva
 current_subject: contextvars.ContextVar[DataPlaneSubject | None] = contextvars.ContextVar(
     "media_bridge_gateway_subject",
     default=None,
+)
+# The region and security grade headers of the current request, each with every value sent.
+current_media_declaration: contextvars.ContextVar[tuple[list[str], list[str]]] = (
+    contextvars.ContextVar("media_bridge_gateway_media_declaration", default=([], []))
 )
 current_event_status: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "media_bridge_gateway_event_status",
@@ -255,6 +267,10 @@ class DataPlaneAuthMiddleware:
             return
         generation_token = current_generation.set(generation)
         subject_token = current_subject.set(subject)
+        declaration_token = current_media_declaration.set((
+            header_values.get(REGION_HEADER.lower(), []),
+            header_values.get(GRADE_HEADER.lower(), []),
+        ))
         event_status_token = current_event_status.set(None)
         event_model_token = current_event_model.set(None)
         request_digest = hashlib.sha256(request_id.encode()).hexdigest()
@@ -294,6 +310,7 @@ class DataPlaneAuthMiddleware:
             )
             current_event_model.reset(event_model_token)
             current_event_status.reset(event_status_token)
+            current_media_declaration.reset(declaration_token)
             current_subject.reset(subject_token)
             current_generation.reset(generation_token)
             current_provider_request.reset(accounting_token)
@@ -399,6 +416,86 @@ class RuntimeBoundMediaBridgeService(MediaBridgeService):
         return await self._current_service().analyze_error_image(request, tenant_id=tenant_id)
 
 
+def _media_policy_error(
+    request: PrepareForModelRequest | ExtractImageContextRequest, settings: V2Settings
+) -> SafeError | None:
+    """Deny attached media unless the caller declared a region and grade allowed here."""
+
+    if not any(isinstance(part, MediaPart) for part in request.content):
+        return None
+    if settings.allows_declared(*current_media_declaration.get()):
+        return None
+    return SafeError(code=MEDIA_POLICY_DENIED_CODE, message=MEDIA_POLICY_DENIED_MESSAGE)
+
+
+class PolicyCheckedMediaBridgeService(RuntimeBoundMediaBridgeService):
+    """The v1 MCP tools, with media denied before any provider is called."""
+
+    def __init__(self, runtime: VerifiedSnapshotRuntime, settings: V2Settings) -> None:
+        super().__init__(runtime)
+        self._settings = settings
+
+    async def prepare_for_model(
+        self,
+        request: PrepareForModelRequest,
+        *,
+        tenant_id: str,
+    ) -> PrepareForModelResult:
+        denied = _media_policy_error(request, self._settings)
+        if denied is None:
+            return await super().prepare_for_model(request, tenant_id=tenant_id)
+        kinds = {part.media_type for part in request.content if isinstance(part, MediaPart)}
+        return PrepareForModelResult(
+            action="blocked",
+            target_model=request.target.registry_id,
+            contains_media=True,
+            contains_image="image" in kinds,
+            contains_pdf="pdf" in kinds,
+            target_supports_vision=None,
+            sanitized_text=None,
+            original_image_removed=False,
+            error=denied,
+        )
+
+    async def extract_image_context(
+        self,
+        request: ExtractImageContextRequest,
+        *,
+        tenant_id: str,
+    ) -> ExtractImageContextResult:
+        denied = _media_policy_error(request, self._settings)
+        if denied is None:
+            return await super().extract_image_context(request, tenant_id=tenant_id)
+        return ExtractImageContextResult(
+            status="blocked",
+            media_type=request.conversion_profile,
+            media_modalities=[],
+            ocr_text=None,
+            visual_description=None,
+            structured_context=None,
+            original_image_removed=False,
+            error=denied,
+        )
+
+    async def analyze_error_image(
+        self,
+        request: AnalyzeErrorImageRequest,
+        *,
+        tenant_id: str,
+    ) -> AnalyzeErrorImageResult:
+        denied = _media_policy_error(request, self._settings)
+        if denied is None:
+            return await super().analyze_error_image(request, tenant_id=tenant_id)
+        return AnalyzeErrorImageResult(
+            status="blocked",
+            analysis_backend=request.analysis_backend,
+            analysis=None,
+            structured_context=None,
+            original_image_removed=False,
+            error=denied,
+        )
+
+
 def _tenant_provider() -> str:
     subject = current_subject.get()
     if subject is None:
@@ -426,10 +523,8 @@ def build_gateway_app(
         raise ValueError("Gateway body limits must be positive")
     media_settings = v2_settings or V2Settings(None, None)
 
-    def media_allowed(request: Request) -> bool:
-        return media_settings.allows_declared(
-            request.headers.getlist(REGION_HEADER), request.headers.getlist(GRADE_HEADER)
-        )
+    def media_allowed() -> bool:
+        return media_settings.allows_declared(*current_media_declaration.get())
 
     async def status(_: Request) -> JSONResponse:
         generation = current_generation.get()
@@ -514,6 +609,10 @@ def build_gateway_app(
         subject = current_subject.get()
         if generation is None or subject is None:
             return _error("gateway_unavailable", "Gateway is unavailable.", 503)
+        denied = _media_policy_error(payload, media_settings)
+        if denied is not None:
+            current_event_status.set(denied.code)
+            return _error(denied.code, denied.message, 403)
         result = await generation.service.prepare_for_model(
             payload,
             tenant_id=subject.tenant_id,
@@ -556,7 +655,7 @@ def build_gateway_app(
         if generation is None or subject is None:
             return _error("gateway_unavailable", "Gateway request context is unavailable.", 503)
         result = await generation.transaction.invoke(
-            payload, subject=subject, media_allowed=media_allowed(request)
+            payload, subject=subject, media_allowed=media_allowed()
         )
         current_event_status.set(
             result.warning.code
@@ -650,7 +749,7 @@ def build_gateway_app(
         if generation is None or subject is None:
             return _error("gateway_unavailable", "Gateway request context is unavailable.", 503)
         result = await generation.transaction.invoke(
-            responses_payload, subject=subject, media_allowed=media_allowed(request)
+            responses_payload, subject=subject, media_allowed=media_allowed()
         )
         current_event_status.set(
             result.warning.code
@@ -712,7 +811,9 @@ def build_gateway_app(
         return _error(result.error.code, result.error.message, result.http_status)
 
     service = RuntimeBoundMediaBridgeService(runtime)
-    server = build_mcp_server(service, tenant_provider=_tenant_provider)
+    server = build_mcp_server(
+        PolicyCheckedMediaBridgeService(runtime, media_settings), tenant_provider=_tenant_provider
+    )
     mcp_app = server.streamable_http_app(
         streamable_http_path="/mcp",
         json_response=True,

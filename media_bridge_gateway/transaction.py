@@ -29,6 +29,7 @@ from media_bridge.interop_v2 import (
     TransformationReceipt,
     build_transformation_receipt,
 )
+from media_bridge.media_policy import MEDIA_POLICY_DENIED_CODE, MEDIA_POLICY_DENIED_MESSAGE
 from media_bridge.receipts import GateReceiptSigner, ReceiptBinding
 from media_bridge.receipts import ReceiptValidationError as GateReceiptValidationError
 from media_bridge.responses_state import ResponsesStateRecord
@@ -193,8 +194,8 @@ class GatewayTransaction:
 
         if normalized.input_had_media and not media_allowed:
             return _blocked(
-                "media_policy_denied",
-                "The declared region or security grade does not allow media processing here.",
+                MEDIA_POLICY_DENIED_CODE,
+                MEDIA_POLICY_DENIED_MESSAGE,
                 http_status=403,
             )
 
