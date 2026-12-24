@@ -1140,3 +1140,13 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 미검증: 실제 공급자로 동시에 변환하는 것과 그때의 시간.
 - 다음 순서: 승인 후 커밋·병합하고 Data를 배포한다.
 - 검증 근거: 추가 직전 WORK_STATUS 217591 bytes, SHA256 B03BEE61F4400010F75E10E170B979AC5E6BC5D27BA688DEF5EA9A27835ADA4C.
+
+### 2026-12-24 — 이미지 동시 변환 병합·배포
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인("병합·배포 진행")으로 PR #68을 병합(main 49a482f)하고 Data를 2026-12-24T11:34:19Z(20:34 KST)에 교체했다. 11:34:27Z에 healthy였다. Control은 a588501 그대로다.
+- 배포본: media-bridge-data 0.1.0-sinsan-49a482f. overlay는 서버 parallel-images-49a482f/compose.u12-accounting.yaml이다.
+- 복귀: history-images-ee2f133/compose.u12-accounting.yaml로 Data만 되돌린다. DB 구조 변경은 없다. 되돌리면 이미지를 다시 한 장씩 변환한다.
+- 교체 과정: 10초 동안 연결이 없는 것을 확인하고 교체했다. 교체 뒤 확인한 게이트웨이 최근 요청 400건에 50x는 없다.
+- 검증: 이전 이미지와 acquisition.py, backends.py, gate.py, pdf_pipeline.py, transaction.py, 설치 정보만 달랐고 설정 차이는 이미지 태그 한 줄이다. 재시작 0, 오류 로그 0. DB 버전·공급자·경로·단가·예산·설정 버전·호출 기록 수(37)는 전과 같다. 운영 컨테이너에서 동시 변환 4개, 큰 이미지 2개 제한 값을 읽어 확인했다. 키 없는 /v1/chat/completions, /v1/responses, /v1/prepare, /mcp/v2는 401이다.
+- 미검증: 교체 후 키로 보낸 요청의 실제 성공(교체 직후라 아직 없음), 실제 공급자로 동시에 변환하는 것과 그 시간, Upstage와 Anthropic의 분당 호출 한도.
+- 검증 근거: 추가 직전 WORK_STATUS 220023 bytes, SHA256 7751938442E78290C5E0321A2313F2756701CEA3A4BCBEA5CE71AE2A16BBA414.
