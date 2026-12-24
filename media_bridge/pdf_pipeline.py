@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import math
+import threading
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Protocol
 
 import pypdfium2 as pdfium  # type: ignore[import-untyped]
 from pypdf import PdfReader
+
+# PDFium must never be used by two threads at once.
+_PDFIUM_LOCK = threading.Lock()
 
 
 class PdfRenderingError(RuntimeError):
@@ -58,6 +62,10 @@ class PdfiumPageRenderer:
         self._max_page_bytes = max_page_bytes
 
     def render(self, data: bytes) -> tuple[RenderedPdfPage, ...]:
+        with _PDFIUM_LOCK:
+            return self._render(data)
+
+    def _render(self, data: bytes) -> tuple[RenderedPdfPage, ...]:
         if not data.startswith(b"%PDF-"):
             raise PdfRenderingError("PDF content is invalid")
         document = None

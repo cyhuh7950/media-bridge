@@ -235,15 +235,15 @@ class GatewayTransaction:
             )
 
         prepared = outcome.prepared
+        earlier = normalized.earlier_media
         earlier_texts: dict[int, str] = {}
         try:
-            for message in normalized.earlier_media:
-                converted = await self._gate.extract_context(
-                    list(message.content),
-                    conversion_profile=message.conversion_profile,
-                    tenant_id=tenant_id,
-                )
-                earlier_texts[message.index] = converted.structured_context
+            contexts = await self._gate.extract_contexts(
+                [(message.content, message.conversion_profile) for message in earlier],
+                tenant_id=tenant_id,
+            )
+            for message, context in zip(earlier, contexts, strict=True):
+                earlier_texts[message.index] = context.structured_context
         except GateFailureError as failure:
             return _blocked(failure.code, failure.safe_message)
         except Exception:

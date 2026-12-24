@@ -6,7 +6,7 @@ import asyncio
 import base64
 import hashlib
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal, Protocol
@@ -33,6 +33,10 @@ from media_bridge.pdf_pipeline import (
 from media_bridge.receipts import GateReceiptSigner, ReceiptBinding
 from media_bridge.sanitizer import sanitize_model_text
 from media_bridge.workspace import CleanupError, TemporaryMediaWorkspace
+
+ConversionProfile = Literal["generic", "error_screenshot", "document"]
+# How many media items of one request are converted at the same time.
+_PARALLEL_MEDIA = 4
 
 
 class Sanitizer(Protocol):
@@ -85,6 +89,19 @@ class ConvertedContext:
     visual_description: str
     structured_context: str
     media_modalities: tuple[Literal["image", "pdf"], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _ConvertedMedia:
+    media_type: Literal["image", "pdf"]
+    ocr_sections: list[str]
+    description_sections: list[str]
+    converted_sections: list[str]
+    forbidden_locators: list[str]
+
+
+class _ConversionStoppedError(Exception):
+    """Another item of the same request failed, so this one goes no further."""
 
 
 def _canonical_digest(value: object) -> str:
@@ -241,132 +258,193 @@ class PreRequestGate:
         self,
         content: list[ContentPart],
         *,
-        conversion_profile: Literal["generic", "error_screenshot", "document"],
+        conversion_profile: ConversionProfile,
         tenant_id: str,
     ) -> ConvertedContext:
+        (context,) = await self.extract_contexts(
+            [(content, conversion_profile)], tenant_id=tenant_id
+        )
+        return context
+
+    async def extract_contexts(
+        self,
+        messages: Sequence[tuple[Sequence[ContentPart], ConversionProfile]],
+        *,
+        tenant_id: str,
+    ) -> list[ConvertedContext]:
+        """Convert the media of several messages, a few items at a time.
+
+        The first failure starts nothing new, but calls already sent are awaited: cutting
+        one off would leave its cost unsettled.
+        """
         if self.analysis_profile is None:
             raise GateFailureError(
                 "conversion_failed", "No unambiguous analysis route is configured."
             )
-        if detect_media(content).media_count == 0:
-            raise GateFailureError("media_required", "At least one media item is required.")
-        converted_sections: list[str] = []
-        ocr_sections: list[str] = []
-        description_sections: list[str] = []
-        media_modalities: list[Literal["image", "pdf"]] = []
-        forbidden_locators: list[str] = []
-        text = self._join_text(content)
-        if text:
-            converted_sections.append(text)
+        jobs: list[tuple[MediaPart, int, ConversionProfile]] = []
+        for content, profile in messages:
+            parts = [part for part in content if isinstance(part, MediaPart)]
+            if not parts:
+                raise GateFailureError("media_required", "At least one media item is required.")
+            jobs.extend((part, number, profile) for number, part in enumerate(parts, start=1))
 
-        media_index = 0
-        for part in content:
-            if not isinstance(part, MediaPart):
-                continue
-            media_index += 1
-            try:
-                acquired = await self._acquirer.acquire(part, tenant_id=tenant_id)
-            except Exception:
-                raise GateFailureError(
-                    "media_acquisition_failed",
-                    "Media could not be acquired safely.",
-                ) from None
-            forbidden_locators.extend(acquired.forbidden_locators)
-            if acquired.filename:
-                forbidden_locators.append(acquired.filename)
+        waiting = iter(enumerate(jobs))
+        converted: dict[int, _ConvertedMedia] = {}
+        failures: dict[int, Exception] = {}
 
-            try:
-                workspace = self._workspace_factory()
-            except Exception:
-                raise GateFailureError(
-                    "workspace_failed",
-                    "Temporary media workspace could not be created.",
-                ) from None
-            processing_failure: GateFailureError | None = None
-            media_ocr_sections: list[str] = []
-            media_description_sections: list[str] = []
-            media_converted_sections: list[str] = []
-            extension = ".pdf" if acquired.media_type == "pdf" else ".img"
-            try:
-                workspace.write_bytes(f"media-{media_index}{extension}", acquired.data)
-                backend_pages = await self._backend_pages(acquired.data, acquired.media_type)
-                for page in backend_pages:
-                    if acquired.media_type == "pdf":
-                        workspace.write_bytes(
-                            f"media-{media_index}-{page.filename}",
-                            page.data,
+        async def work() -> None:
+            for position, (part, number, profile) in waiting:
+                try:
+                    converted[position] = await self._convert_media(
+                        part, number, profile, tenant_id=tenant_id, stopped=lambda: bool(failures)
+                    )
+                except _ConversionStoppedError:
+                    return
+                except Exception as failure:
+                    failures[position] = failure
+                if failures:
+                    return
+
+        await asyncio.gather(*[work() for _ in range(min(_PARALLEL_MEDIA, len(jobs)))])
+        if failures:
+            raise failures[min(failures)]
+
+        results = iter([converted[position] for position in range(len(jobs))])
+        return [
+            self._joined_context(
+                content, [next(results) for part in content if isinstance(part, MediaPart)]
+            )
+            for content, _ in messages
+        ]
+
+    async def _convert_media(
+        self,
+        part: MediaPart,
+        media_index: int,
+        conversion_profile: ConversionProfile,
+        *,
+        tenant_id: str,
+        stopped: Callable[[], bool],
+    ) -> _ConvertedMedia:
+        try:
+            acquired = await self._acquirer.acquire(part, tenant_id=tenant_id)
+        except Exception:
+            raise GateFailureError(
+                "media_acquisition_failed",
+                "Media could not be acquired safely.",
+            ) from None
+        forbidden_locators = list(acquired.forbidden_locators)
+        if acquired.filename:
+            forbidden_locators.append(acquired.filename)
+
+        try:
+            workspace = self._workspace_factory()
+        except Exception:
+            raise GateFailureError(
+                "workspace_failed",
+                "Temporary media workspace could not be created.",
+            ) from None
+        processing_failure: GateFailureError | _ConversionStoppedError | None = None
+        media_ocr_sections: list[str] = []
+        media_description_sections: list[str] = []
+        media_converted_sections: list[str] = []
+        extension = ".pdf" if acquired.media_type == "pdf" else ".img"
+        try:
+            workspace.write_bytes(f"media-{media_index}{extension}", acquired.data)
+            backend_pages = await self._backend_pages(acquired.data, acquired.media_type)
+            for page in backend_pages:
+                if acquired.media_type == "pdf":
+                    workspace.write_bytes(
+                        f"media-{media_index}-{page.filename}",
+                        page.data,
+                    )
+                if stopped():
+                    raise _ConversionStoppedError
+                ocr_result = await self._ocr_backend.extract(
+                    data=page.data,
+                    mime_type=page.mime_type,
+                    filename=page.filename if acquired.media_type == "pdf" else None,
+                )
+                if ocr_result.status is BackendStatus.FAILURE:
+                    raise GateFailureError("ocr_failed", "OCR conversion failed.")
+                describe = (
+                    conversion_profile == "generic" and self.analysis_profile == "generic"
+                )
+                ocr_text = ocr_result.text or ""
+                if ocr_result.status is BackendStatus.NO_TEXT:
+                    ocr_text = ""
+                    if not describe:
+                        raise GateFailureError(
+                            "recognition_insufficient",
+                            "Screenshot recognition was insufficient.",
                         )
-                    ocr_result = await self._ocr_backend.extract(
+                elif not ocr_text:
+                    ocr_text = "No text detected."
+
+                page_label = (
+                    f"Media {media_index} page {page.page_number}"
+                    if acquired.media_type == "pdf"
+                    else f"Media {media_index}"
+                )
+                if ocr_text:
+                    media_ocr_sections.append(ocr_text)
+                    media_converted_sections.append(f"[{page_label} OCR]\n{ocr_text}")
+                if describe:
+                    if stopped():
+                        raise _ConversionStoppedError
+                    vision_result = await self._vision_backend.describe(
                         data=page.data,
                         mime_type=page.mime_type,
-                        filename=page.filename if acquired.media_type == "pdf" else None,
+                        profile=conversion_profile,
                     )
-                    if ocr_result.status is BackendStatus.FAILURE:
-                        raise GateFailureError("ocr_failed", "OCR conversion failed.")
-                    describe = (
-                        conversion_profile == "generic" and self.analysis_profile == "generic"
-                    )
-                    ocr_text = ocr_result.text or ""
-                    if ocr_result.status is BackendStatus.NO_TEXT:
-                        ocr_text = ""
-                        if not describe:
-                            raise GateFailureError(
-                                "recognition_insufficient",
-                                "Screenshot recognition was insufficient.",
-                            )
-                    elif not ocr_text:
-                        ocr_text = "No text detected."
-
-                    page_label = (
-                        f"Media {media_index} page {page.page_number}"
-                        if acquired.media_type == "pdf"
-                        else f"Media {media_index}"
-                    )
-                    if ocr_text:
-                        media_ocr_sections.append(ocr_text)
-                        media_converted_sections.append(f"[{page_label} OCR]\n{ocr_text}")
-                    if describe:
-                        vision_result = await self._vision_backend.describe(
-                            data=page.data,
-                            mime_type=page.mime_type,
-                            profile=conversion_profile,
+                    if vision_result.status is BackendStatus.FAILURE:
+                        raise GateFailureError(
+                            "vision_failed", "Visual analysis failed safely."
                         )
-                        if vision_result.status is BackendStatus.FAILURE:
-                            raise GateFailureError(
-                                "vision_failed", "Visual analysis failed safely."
-                            )
-                        description = (vision_result.description or "").strip()
-                        if description:
-                            media_description_sections.append(description)
-                            media_converted_sections.append(
-                                f"[{page_label} Vision]\n{description}"
-                            )
-                        elif not ocr_text:
-                            raise GateFailureError(
-                                "recognition_insufficient",
-                                "Neither text nor a description was obtained.",
-                            )
-            except GateFailureError as failure:
-                processing_failure = failure
-            except Exception:
-                processing_failure = GateFailureError(
-                    "conversion_failed",
-                    "Media conversion failed safely.",
-                )
-            try:
-                workspace.cleanup()
-            except CleanupError:
-                raise GateFailureError(
-                    "cleanup_failed",
-                    "Temporary media cleanup could not be verified.",
-                ) from None
-            if processing_failure is not None:
-                raise processing_failure
-            ocr_sections.extend(media_ocr_sections)
-            description_sections.extend(media_description_sections)
-            media_modalities.append(acquired.media_type)  # type: ignore[arg-type]
-            converted_sections.extend(media_converted_sections)
+                    description = (vision_result.description or "").strip()
+                    if description:
+                        media_description_sections.append(description)
+                        media_converted_sections.append(
+                            f"[{page_label} Vision]\n{description}"
+                        )
+                    elif not ocr_text:
+                        raise GateFailureError(
+                            "recognition_insufficient",
+                            "Neither text nor a description was obtained.",
+                        )
+        except (GateFailureError, _ConversionStoppedError) as failure:
+            processing_failure = failure
+        except Exception:
+            processing_failure = GateFailureError(
+                "conversion_failed",
+                "Media conversion failed safely.",
+            )
+        try:
+            workspace.cleanup()
+        except CleanupError:
+            raise GateFailureError(
+                "cleanup_failed",
+                "Temporary media cleanup could not be verified.",
+            ) from None
+        if processing_failure is not None:
+            raise processing_failure
+        return _ConvertedMedia(
+            media_type=acquired.media_type,  # type: ignore[arg-type]
+            ocr_sections=media_ocr_sections,
+            description_sections=media_description_sections,
+            converted_sections=media_converted_sections,
+            forbidden_locators=forbidden_locators,
+        )
 
+    def _joined_context(
+        self, content: Sequence[ContentPart], media: list[_ConvertedMedia]
+    ) -> ConvertedContext:
+        text = self._join_text(content)
+        ocr_sections = [section for item in media for section in item.ocr_sections]
+        description_sections = [section for item in media for section in item.description_sections]
+        converted_sections = [text] if text else []
+        converted_sections += [section for item in media for section in item.converted_sections]
+        forbidden_locators = [locator for item in media for locator in item.forbidden_locators]
         try:
             return ConvertedContext(
                 ocr_text=(
@@ -392,7 +470,7 @@ class PreRequestGate:
                     forbidden_locators=forbidden_locators,
                     max_length=200_000,
                 ),
-                media_modalities=tuple(media_modalities),
+                media_modalities=tuple(item.media_type for item in media),
             )
         except Exception:
             raise GateFailureError(
@@ -499,5 +577,5 @@ class PreRequestGate:
         )
 
     @staticmethod
-    def _join_text(content: list[ContentPart]) -> str:
+    def _join_text(content: Sequence[ContentPart]) -> str:
         return "\n".join(part.text for part in content if isinstance(part, TextPart)).strip()

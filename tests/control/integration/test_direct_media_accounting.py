@@ -38,6 +38,7 @@ from tests.control.integration.test_unlimited_budget import (
 )
 from tests.gateway.helpers import build_test_runtime
 from tests.gateway.integration.test_direct_media_policy import GLOBAL, ROUTES, declared, send
+from tests.gateway.integration.test_history_images import conversation, post
 
 VISION_MICROS = 42 * 1 + 9 * 2
 MEASURED = {"input_tokens": 42, "output_tokens": 9}
@@ -261,3 +262,22 @@ def test_client_first_seen_on_the_direct_path_can_still_use_tickets(
     assert budget is not None
     assert (budget.organization_id, budget.project_id) == ("org", "project")
     assert budget.spent_micros == 5 + PAGE_MICROS
+
+
+def test_images_converted_at_once_are_each_settled(database: Database, tmp_path: Path) -> None:
+    add_page_price(database, None)
+    add_vision_price(database)
+    body = conversation("/v1/chat/completions", [("user", "One", 6), ("user", "Two", 6)])
+
+    with direct_gateway(database, tmp_path) as (client, calls):
+        response = post(client, "/v1/chat/completions", body, declared("GLOBAL"))
+
+    assert response.status_code == 200, response.text
+    assert (calls.count("ocr.test"), calls.count("vision.test")) == (12, 12)
+    assert allocation_states(database) == ["SETTLED"] * 24
+    budget = budget_of(database)
+    assert budget is not None
+    assert (budget.spent_micros, budget.held_micros) == (12 * (PAGE_MICROS + VISION_MICROS), 0)
+    with database.session() as session:
+        sequences = session.scalars(select(BridgeProviderAttempt.sequence)).all()
+    assert sorted(sequences) == list(range(1, 25))

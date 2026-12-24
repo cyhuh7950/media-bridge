@@ -1,0 +1,157 @@
+"""Several images are converted at once, without changing order, cost or failure rules."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from media_bridge import backends
+from media_bridge.backends import BackendStatus, OcrResult, VisionResult, image_without_metadata
+from media_bridge.pdf_pipeline import PdfiumPageRenderer, pdfium
+from tests.gateway.integration.test_history_images import conversation, sent_turns
+from tests.gateway.integration.test_image_input_limits import asset, image_bytes, prepare
+from tests.gateway.integration.test_responses_transaction import _pdf, _subject, _transaction
+
+
+class SlowOcr:
+    """Later calls finish sooner, so results arrive in the opposite order."""
+
+    def __init__(self, *, fail_at: int | None = None) -> None:
+        self.started = self.finished = self.running = self.peak = 0
+        self.fail_at = fail_at
+
+    async def extract(self, **_kwargs: Any) -> OcrResult:
+        self.started += 1
+        number = self.started
+        self.running += 1
+        self.peak = max(self.peak, self.running)
+        await asyncio.sleep(0.01 if number == self.fail_at else 0.05 - 0.005 * (number % 4))
+        self.running -= 1
+        self.finished += 1
+        if number == self.fail_at:
+            return OcrResult(BackendStatus.FAILURE, error_code="timeout")
+        return OcrResult(BackendStatus.SUCCESS, text=f"TEXT-{number}.")
+
+
+class CountingVision:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def describe(self, **_kwargs: Any) -> VisionResult:
+        self.calls += 1
+        return VisionResult(BackendStatus.SUCCESS, description="A sky")
+
+
+@pytest.mark.asyncio
+async def test_images_of_one_message_run_four_at_a_time_in_order(tmp_path: Path) -> None:
+    ocr = SlowOcr()
+    transaction, downstream = _transaction(tmp_path, ocr=ocr)
+
+    result = await transaction.invoke(
+        conversation("/v1/responses", [("user", "Compare", 9)]), subject=_subject()
+    )
+
+    assert result.status == "completed", result.error
+    assert (ocr.peak, ocr.finished) == (4, 9)
+    text = sent_turns(downstream.requests[0].payload)[0][1]
+    positions = [text.index(f"[Media {n} OCR]\nTEXT-{n}.") for n in range(1, 10)]
+    assert positions == sorted(positions)
+
+
+@pytest.mark.asyncio
+async def test_images_of_different_turns_share_the_four_places(tmp_path: Path) -> None:
+    ocr = SlowOcr()
+    transaction, downstream = _transaction(tmp_path, ocr=ocr)
+    turns = [("user", f"Turn {n}", 1 + n % 2) for n in range(6)] + [("user", "Next", 0)]
+
+    result = await transaction.invoke(conversation("/v1/responses", turns), subject=_subject())
+
+    assert result.status == "completed", result.error
+    assert (ocr.peak, ocr.finished) == (4, 9)
+    sent = [text for _, text in sent_turns(downstream.requests[0].payload)]
+    numbers = [int(piece.split(".")[0]) for text in sent for piece in text.split("TEXT-")[1:]]
+    assert numbers == list(range(1, 10))
+    assert [text.count("OCR]") for text in sent] == [1, 2, 1, 2, 1, 2, 0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns", [[("user", "Now", 9)], [("user", "One", 9), ("user", "Go", 0)]])
+async def test_failure_starts_nothing_new_and_lets_sent_calls_finish(
+    tmp_path: Path, turns: list[tuple[str, str, int]]
+) -> None:
+    # A call cut off after sending would leave its cost unsettled for good.
+    ocr, vision = SlowOcr(fail_at=2), CountingVision()
+    transaction, downstream = _transaction(tmp_path, ocr=ocr, vision=vision)
+
+    result = await transaction.invoke(conversation("/v1/responses", turns), subject=_subject())
+
+    assert result.error is not None and result.error.code == "ocr_failed"
+    assert (ocr.started, ocr.finished, vision.calls) == (4, 4, 0)
+    assert downstream.requests == []
+
+
+def test_accounted_prepare_still_follows_the_quoted_order(tmp_path: Path) -> None:
+    ocr: Any = SlowOcr()
+    images = [asset(image_bytes("PNG", color)) for color in ("red", "green", "blue")]
+
+    result = prepare(tmp_path, ocr, assets=images)
+
+    assert result["status"] == "PREPARED"
+    assert (ocr.peak, ocr.finished) == (1, 3)
+
+
+class Overlap:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.running = self.peak = 0
+
+    @contextmanager
+    def measure(self) -> Iterator[None]:
+        with self.lock:
+            self.running += 1
+            self.peak = max(self.peak, self.running)
+        time.sleep(0.03)
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.running -= 1
+
+
+@pytest.mark.asyncio
+async def test_large_images_are_opened_two_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    # An opened photo takes far more memory than its file.
+    overlap, original = Overlap(), backends._without_metadata
+
+    def measured(image: Any) -> tuple[bytes, str]:
+        with overlap.measure():
+            return original(image)
+
+    monkeypatch.setattr(backends, "_without_metadata", measured)
+    data = image_bytes("PNG")
+    await asyncio.gather(*[asyncio.to_thread(image_without_metadata, data) for _ in range(6)])
+
+    assert overlap.peak == 2
+
+
+@pytest.mark.asyncio
+async def test_pdf_library_is_never_used_by_two_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    overlap, original = Overlap(), pdfium.PdfDocument
+
+    def measured(data: bytes) -> Any:
+        with overlap.measure():
+            return original(data)
+
+    monkeypatch.setattr(pdfium, "PdfDocument", measured)
+    renderers = [PdfiumPageRenderer() for _ in range(4)]
+    pages = await asyncio.gather(*[asyncio.to_thread(r.render, _pdf()) for r in renderers])
+
+    assert overlap.peak == 1
+    assert [len(rendered) for rendered in pages] == [1] * 4
