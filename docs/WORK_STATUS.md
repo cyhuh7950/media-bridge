@@ -1116,3 +1116,13 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 미검증: 운영에서 이전 대화 이미지가 있는 실제 요청, 이미지가 많은 대화의 처리 시간.
 - 다음 순서: 승인 후 병합하고 Data를 배포한다. Eoul이 이전 대화 이미지를 직접 경로로 보내는지는 확인하지 않았다.
 - 검증 근거: 추가 직전 WORK_STATUS 213681 bytes, SHA256 785E321559218379BC7568C6C6D141093DD91E765BF3FAEFD27F8054B7F611C8.
+
+### 2026-12-24 — 이전 대화 이미지 제한 해제 병합·배포
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인("병합·배포 진행")으로 PR #66을 병합(main ee2f133)하고 Data를 2026-12-24T04:06:46Z(13:06 KST)에 교체했다. 04:06:54Z에 healthy였다. Control은 a588501 그대로다.
+- 배포본: media-bridge-data 0.1.0-sinsan-ee2f133. overlay는 서버 history-images-ee2f133/compose.u12-accounting.yaml이다.
+- 복귀: prepare-policy-a588501/compose.u12-accounting.yaml로 Data만 되돌린다. DB 구조 변경은 없다. 되돌리면 이전 대화 이미지는 다시 거절된다.
+- 교체 과정: 글자 요청 묶음이 이어져 첫 시도는 8분 뒤 교체 없이 끝냈다. 두 번째 시도에서 약 5분 반 기다려 10초 동안 연결이 없는 것을 확인하고 교체했다. 03:52Z부터 교체까지 글자 요청 144건은 모두 200이다.
+- 검증: 이전 이미지와 openai_responses.py, transaction.py, 설치 정보만 달랐고 설정 차이는 이미지 태그 한 줄이다. 재시작 0, 오류 로그 0. DB 버전·공급자·경로·단가·예산·설정 버전·호출 기록 수는 전과 같다. 운영 컨테이너 안에서 외부 호출 없이 이전 user 이미지는 받고 모델 답변 속 이미지는 unsafe_history_media로 거절하는 것을 확인했다. 키 없는 /v1/responses, /v1/chat/completions, /mcp/v2는 401이다.
+- 미검증: 교체 후 키로 보낸 요청의 실제 성공(교체 직후라 아직 없음), 이전 대화 이미지가 있는 실제 요청, 이미지가 많은 대화의 처리 시간.
+- 검증 근거: 추가 직전 WORK_STATUS 215846 bytes, SHA256 7652EF1694F01742E6DF777D4C6566F9C64A6136A05D0F8D401C190420D933C9.
