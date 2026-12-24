@@ -32,7 +32,7 @@ from media_bridge.backends import (
     load_secret,
 )
 from media_bridge.config_snapshot import SignedSnapshot, SnapshotVerifier
-from media_bridge.gate import PreRequestGate
+from media_bridge.gate import DEFAULT_PARALLEL_MEDIA, PreRequestGate
 from media_bridge.llm_backends import build_llm_backend
 from media_bridge.pdf_pipeline import PdfiumPageRenderer
 from media_bridge.preparation_v2 import v2_settings_from_environment
@@ -209,6 +209,10 @@ def build_gateway_process_from_environment() -> GatewayProcess:
         model_timeout = _integer(
             "MEDIA_BRIDGE_MODEL_READ_TIMEOUT_SECONDS", 30, minimum=1, maximum=300
         )
+        # The backends share 20 connections, so one request may not take them all.
+        parallel_media = _integer(
+            "MEDIA_BRIDGE_PARALLEL_MEDIA", DEFAULT_PARALLEL_MEDIA, minimum=1, maximum=16
+        )
         client = httpx.AsyncClient(
             timeout=httpx.Timeout(30),
             follow_redirects=False,
@@ -353,6 +357,7 @@ def build_gateway_process_from_environment() -> GatewayProcess:
                 ) if vision_provider and vision_provider.model_id else vision),
                 receipt_signer=receipt_signer,
                 pdf_renderer=PdfiumPageRenderer(),
+                parallel_media=parallel_media,
             )
 
         attempt_writer = ProviderAttemptWriter(db)

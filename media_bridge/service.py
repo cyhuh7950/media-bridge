@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from media_bridge.backends import AnalysisBackend, BackendStatus
 from media_bridge.contracts import (
     AnalyzeErrorImageRequest,
     AnalyzeErrorImageResult,
     ExtractImageContextRequest,
     ExtractImageContextResult,
+    MediaPart,
     PrepareForModelRequest,
     PrepareForModelResult,
     SafeError,
 )
-from media_bridge.gate import GateFailureError, PreRequestGate
+from media_bridge.gate import ConvertedContext, GateFailureError, PreRequestGate
 from media_bridge.sanitizer import SanitizationError, sanitize_model_text
 
 
@@ -67,6 +70,14 @@ class MediaBridgeService:
             structured_context=context.structured_context,
             original_image_removed=True,
             error=None,
+        )
+
+    async def extract_images_apart(
+        self, images: Sequence[MediaPart], *, tenant_id: str
+    ) -> list[ConvertedContext]:
+        """Convert several images together, giving each its own result in the given order."""
+        return await self._gate.extract_contexts(
+            [([image], "generic") for image in images], tenant_id=tenant_id
         )
 
     async def analyze_error_image(

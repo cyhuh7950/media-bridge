@@ -13,6 +13,7 @@ from starlette.testclient import TestClient
 
 from media_bridge import preparation_v2
 from media_bridge.contracts_v2 import InteropV2Request, InteropV2Result
+from media_bridge.gate import caller_gone
 from media_bridge.mcp_v2_server import schema_digest
 from media_bridge.preparation_v2 import V2Preparer, V2Settings, v2_settings_from_environment
 from media_bridge.workspace import CleanupError, TemporaryMediaWorkspace
@@ -263,6 +264,52 @@ async def test_idempotency_shares_one_conversion_and_rejects_reuse(tmp_path: Pat
     assert rejected.request_id == "request-2"
     await preparer.prepare(request, "tenant-b")
     assert ocr.calls == 2
+
+
+async def test_shared_conversion_stops_only_when_every_caller_has_left(tmp_path: Path) -> None:
+    class HeldOcr(FakeOcr):
+        release = asyncio.Event()
+
+        async def extract(self, **kwargs: Any) -> Any:
+            result = await super().extract(**kwargs)
+            await self.release.wait()
+            return result
+
+    ocr, vision = HeldOcr(), FakeVision()
+    runtime, _downstream, _assets = build_test_runtime(tmp_path, ocr=ocr, vision=vision)
+    preparer = V2Preparer(service_provider=lambda: runtime.current().service, settings=SETTINGS)
+
+    template = v2_request()
+
+    async def caller(key: str, gone: asyncio.Event) -> InteropV2Result:
+        caller_gone.set(gone)
+        request = InteropV2Request.model_validate({**template, "idempotency_key": key})
+        return await preparer.prepare(request, "tenant-a")
+
+    async def pair(key: str, *leaving: int) -> list[InteropV2Result]:
+        ocr.release.clear()
+        before = ocr.calls
+        events = [asyncio.Event(), asyncio.Event()]
+        callers = [asyncio.create_task(caller(key, event)) for event in events]
+        while ocr.calls == before:
+            await asyncio.sleep(0.001)
+        for index in leaving:
+            events[index].set()
+        ocr.release.set()
+        return await asyncio.gather(*callers)
+
+    kept = await pair("one-left", 0)
+    assert [result.status for result in kept] == ["PREPARED", "PREPARED"]
+    assert (ocr.calls, vision.calls) == (1, 1)
+
+    stopped = await pair("both-left", 0, 1)
+    assert [result.status for result in stopped] == ["FAILED", "FAILED"]
+    assert all(result.error is not None and result.error.retryable for result in stopped)
+    assert (ocr.calls, vision.calls) == (2, 1)
+
+    again = await caller("both-left", asyncio.Event())
+    assert again.status == "PREPARED"
+    assert (ocr.calls, vision.calls) == (3, 2)
 
 
 def test_settings_from_environment() -> None:

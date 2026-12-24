@@ -7,7 +7,7 @@ import contextvars
 import hashlib
 import json
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import Any
@@ -41,7 +41,7 @@ from media_bridge.contracts_v2 import (
     InteropV2Result,
     provider_call_allowed,
 )
-from media_bridge.gate import caller_gone
+from media_bridge.gate import ConvertedContext, caller_gone
 from media_bridge.mcp_server import build_mcp_server
 from media_bridge.mcp_v2_server import AccountingTools, build_mcp_v2_server
 from media_bridge.media_policy import (
@@ -146,9 +146,8 @@ def enforce_v2_provider_boundary(result: InteropV2Result) -> None:
         raise ValueError("v2 result is not authorized for provider execution")
 
 
-# /mcp/v2 is left out: a repeated request may still collect its accounted result.
 _STOP_WHEN_CALLER_LEAVES = frozenset(
-    {"/v1/chat/completions", "/v1/responses", "/v1/prepare", "/mcp"}
+    {"/v1/chat/completions", "/v1/responses", "/v1/prepare", "/mcp", "/mcp/v2"}
 )
 
 
@@ -451,6 +450,11 @@ class RuntimeBoundMediaBridgeService(MediaBridgeService):
         tenant_id: str,
     ) -> ExtractImageContextResult:
         return await self._current_service().extract_image_context(request, tenant_id=tenant_id)
+
+    async def extract_images_apart(
+        self, images: Sequence[MediaPart], *, tenant_id: str
+    ) -> list[ConvertedContext]:
+        return await self._current_service().extract_images_apart(images, tenant_id=tenant_id)
 
     async def analyze_error_image(
         self,

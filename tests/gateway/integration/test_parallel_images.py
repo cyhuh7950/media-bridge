@@ -98,14 +98,24 @@ async def test_failure_starts_nothing_new_and_lets_sent_calls_finish(
     assert downstream.requests == []
 
 
-def test_accounted_prepare_still_follows_the_quoted_order(tmp_path: Path) -> None:
+def test_v2_images_run_together_and_keep_their_places(tmp_path: Path) -> None:
     ocr: Any = SlowOcr()
-    images = [asset(image_bytes("PNG", color)) for color in ("red", "green", "blue")]
+    images = [asset(image_bytes("PNG", f"#0000{n:02x}")) for n in range(1, 9)]
 
-    result = prepare(tmp_path, ocr, assets=images)
+    result = prepare(
+        tmp_path,
+        ocr,
+        assets=images,
+        policy={"max_assets": 8},
+        messages=[{"role": "user", "content": "\ufffc" * 8}],
+    )
 
     assert result["status"] == "PREPARED"
-    assert (ocr.peak, ocr.finished) == (1, 3)
+    assert (ocr.peak, ocr.finished) == (4, 8)
+    assert result["asset_digests"] == [image["digest"] for image in images]
+    text = result["sanitized_messages"][0]["content"]
+    positions = [text.index(f"[Image {n} text]\nTEXT-{n}.") for n in range(1, 9)]
+    assert positions == sorted(positions)
 
 
 class Overlap:
