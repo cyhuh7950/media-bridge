@@ -144,8 +144,8 @@ def test_normalize_rejects_provider_ids_and_unsupported_media_locators(
     assert raised.value.code == code
 
 
-@pytest.mark.parametrize("history_role", ["user", "assistant", "tool"])
-def test_normalize_rejects_media_in_any_non_current_history(history_role: str) -> None:
+@pytest.mark.parametrize("history_role", ["system", "assistant", "tool"])
+def test_normalize_rejects_history_media_not_sent_by_the_user(history_role: str) -> None:
     history = {
         "role": history_role,
         "content": [
