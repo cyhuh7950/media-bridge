@@ -1094,3 +1094,13 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 미검증: 운영에서의 거절과 테스트 랩 이미지 미리보기.
 - 다음 순서: 승인 후 병합하고 Data와 Control을 배포한다.
 - 검증 근거: 추가 직전 WORK_STATUS 209424 bytes, SHA256 78D3D1A0D5FA3A1846D36EF5A2D06CC333574B4905C971EA0858CDDD367064DE.
+
+### 2026-12-24 — prepare·MCP 정책 차단 병합·배포
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인("병합·배포 진행")으로 PR #64를 병합(main a588501)하고 Data와 Control을 2026-12-24T01:22:50Z(10:22 KST)에 함께 교체했다. 01:23:09Z에 둘 다 healthy였다.
+- 배포본: media-bridge-data와 media-bridge-control 모두 0.1.0-sinsan-a588501. overlay는 서버 prepare-policy-a588501/compose.u12-accounting.yaml이다.
+- 복귀: accounting-bd24777/compose.u12-accounting.yaml(Data bd24777, Control 77b95ba)로 두 서비스를 함께 되돌린다. DB 구조 변경은 없다.
+- 교체 과정: 글자 요청 묶음이 이어지고 있어 약 7분 기다렸고, 10초 동안 연결이 없는 것을 확인한 뒤 교체했다. 교체 직전 약 8분의 글자 요청 111건은 모두 200이고 교체 전후 50x는 없다.
+- 검증: 이전 이미지와 예상한 코드 파일과 설치 정보만 달랐다. 재시작 0, 오류 로그 0. DB 버전·공급자·경로·단가·예산·설정 버전·호출 기록 수는 전과 같다. 운영 컨테이너의 판정은 GLOBAL+INTERNAL 이미지와 글자만 있는 요청은 허용, KR·CONFIDENTIAL·헤더 없음·지역 중복은 media_policy_denied다. Control이 보내는 헤더도 GLOBAL·INTERNAL이다. 키 없는 /v1/prepare, /mcp, /mcp/v2, /v1/chat/completions는 401이다.
+- 미검증: 교체 후 키로 보낸 요청의 실제 성공(교체 직후라 아직 없음), 키로 이미지를 보내 받는 실제 거절, 테스트 랩의 이미지 미리보기.
+- 검증 근거: 추가 직전 WORK_STATUS 211978 bytes, SHA256 285E6BA9F111287F6F47E98B2FC600F975BA4A9CFC19EA13289065CCDF5EF762.
