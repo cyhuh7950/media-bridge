@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 import pytest
 
+from media_bridge.media_policy import V2Settings
 from media_bridge.workspace import TemporaryMediaWorkspace
 from media_bridge_gateway.app import build_gateway_app
 from media_bridge_gateway.rate_limit import CredentialRouteRateLimiter
@@ -54,6 +55,7 @@ async def test_prepare_unknown_or_stale_capability_is_blocked_without_downstream
             max_keys=10,
             idle_ttl_seconds=60,
         ),
+        v2_settings=V2Settings("GLOBAL", "INTERNAL"),
     )
 
     async with httpx.AsyncClient(
@@ -62,7 +64,11 @@ async def test_prepare_unknown_or_stale_capability_is_blocked_without_downstream
     ) as client:
         response = await client.post(
             "/v1/prepare",
-            headers={"Authorization": f"Bearer {TEST_RAW_CREDENTIAL}"},
+            headers={
+                "Authorization": f"Bearer {TEST_RAW_CREDENTIAL}",
+                "X-Media-Bridge-Region": "GLOBAL",
+                "X-Media-Bridge-Security-Grade": "INTERNAL",
+            },
             json=_media_request(model_id),
         )
 
@@ -100,6 +106,7 @@ async def test_prepare_conversion_failure_is_blocked_without_downstream(
             max_keys=10,
             idle_ttl_seconds=60,
         ),
+        v2_settings=V2Settings("GLOBAL", "INTERNAL"),
     )
 
     async with httpx.AsyncClient(
@@ -111,7 +118,11 @@ async def test_prepare_conversion_failure_is_blocked_without_downstream(
             request["conversion_profile"] = "generic"
         response = await client.post(
             "/v1/prepare",
-            headers={"Authorization": f"Bearer {TEST_RAW_CREDENTIAL}"},
+            headers={
+                "Authorization": f"Bearer {TEST_RAW_CREDENTIAL}",
+                "X-Media-Bridge-Region": "GLOBAL",
+                "X-Media-Bridge-Security-Grade": "INTERNAL",
+            },
             json=request,
         )
 

@@ -64,7 +64,8 @@ def gateway(
             capacity=100, refill_per_second=100, max_keys=100, idle_ttl_seconds=60
         ),
     )
-    with TestClient(app) as client:
+    # The v1 MCP server on this app accepts only loopback hosts.
+    with TestClient(app, base_url="http://127.0.0.1:8001") as client:
         yield client, calls, downstream
 
 

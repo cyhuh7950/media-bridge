@@ -1082,3 +1082,15 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 미검증: 교체 후 운영 요청의 실제 성공과 직접 이미지의 실제 정산. 교체 직후라 아직 요청이 없었다.
 - 다음 순서: 다음 직접 이미지가 들어오면 client-xeRxvwXZBfQnRGsI의 예산 행과 SETTLED 기록을 확인한다.
 - 검증 근거: 추가 직전 WORK_STATUS 207742 bytes, SHA256 0FBA01E1B66CEC7C59A44B2C942E0FC1335CFB682CD967D03C94BBF699FAEE1A.
+
+### 2026-12-24 — 직접 이미지 정산 확인과 prepare·MCP 정책 차단
+
+- 재개 요약: 담당 어울(Claude Code). 운영에서 직접 이미지 2건의 정산을 확인했다. 이어서 /v1/prepare와 MCP v1(/mcp)이 지역·등급을 대조하지 않던 빈틈을 고쳤다. 코드는 claude/prepare-mcp-media-policy 브랜치에 있으며 커밋·병합·배포 전이다.
+- 정산 확인(운영 Data bd24777): Eoul이 신산님 승인으로 보낸 2건이 모두 200이다. 일반(2026-12-24T00:55:33Z)은 5,221 micros, 스트리밍(00:55:38Z)은 5,209 micros다. OCR 2건과 VISION 2건이 모두 SETTLED이고 사용량×단가와 같다. client-xeRxvwXZBfQnRGsI의 예산 행은 한도 없이 자동으로 생겼고 사용액 10,430, 보류 0이다. 오류 로그 0, 재시작 0. Eoul의 스트리밍 응답도 text/event-stream으로 정상이라고 Eoul이 알려 왔다.
+- 변경: 이미지·PDF가 있는 /v1/prepare와 /mcp 도구 3개(prepare_for_model, extract_image_context, analyze_error_image)도 직접 경로와 같은 두 헤더를 요구한다. 맞지 않으면 외부 호출 전에 media_policy_denied로 거절한다(prepare는 403, MCP는 도구 결과의 error). 글자만 있으면 그대로다. 테스트 랩은 prepare에도 헤더를 보내고, Adapter 클라이언트에는 media_region과 media_security_grade 설정을 추가했다.
+- 영향: 남아 있는 운영 프록시 기록에 /v1/prepare와 /mcp 호출은 0건이다. Eoul이 쓰는 /mcp/v2와 직접 경로의 동작은 그대로다. 개인용 프로그램(media_bridge_local)은 별도 코드이며 고치지 않았다.
+- 배포할 때: Data와 Control을 함께 교체한다. Data만 바꾸면 테스트 랩의 이미지 미리보기가 거절된다.
+- 검증(가짜 공급자): 새 정책 시험 67건 중 거절 64건이 수정 전 실패했고 수정 후 모두 통과했다. 수정 전에는 이미지 24경우가 실제로 외부 호출까지 갔고, 수정 후 거절 64경우의 외부 호출은 0건이다. 분석 도구 16경우와 PDF는 시험 환경에서 다른 이유로도 막히므로 거절 코드로만 확인했다. 전체 986 PASS, 7 SKIP, 3 FAIL(Windows os.O_DIRECTORY, 기존과 같음). Ruff 통과, mypy는 같은 O_DIRECTORY 1건.
+- 미검증: 운영에서의 거절과 테스트 랩 이미지 미리보기.
+- 다음 순서: 승인 후 병합하고 Data와 Control을 배포한다.
+- 검증 근거: 추가 직전 WORK_STATUS 209424 bytes, SHA256 78D3D1A0D5FA3A1846D36EF5A2D06CC333574B4905C971EA0858CDDD367064DE.

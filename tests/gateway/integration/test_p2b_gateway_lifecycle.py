@@ -5,6 +5,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from media_bridge.media_policy import V2Settings
 from media_bridge_gateway.app import build_gateway_app
 from media_bridge_gateway.rate_limit import CredentialRouteRateLimiter
 from tests.gateway.helpers import TEST_RAW_CREDENTIAL, build_test_runtime, png_bytes
@@ -26,6 +27,7 @@ async def test_authenticated_status_prepare_and_asset_cleanup(tmp_path: Path) ->
         runtime=runtime,
         asset_store=asset_store,
         rate_limiter=_limiter(),
+        v2_settings=V2Settings("GLOBAL", "INTERNAL"),
     )
     authorization = {"Authorization": f"Bearer {TEST_RAW_CREDENTIAL}"}
 
@@ -46,7 +48,11 @@ async def test_authenticated_status_prepare_and_asset_cleanup(tmp_path: Path) ->
         asset_id = uploaded.json()["asset_id"]
         prepared = await client.post(
             "/v1/prepare",
-            headers=authorization,
+            headers={
+                **authorization,
+                "X-Media-Bridge-Region": "GLOBAL",
+                "X-Media-Bridge-Security-Grade": "INTERNAL",
+            },
             json={
                 "content": [
                     {"type": "text", "text": "이 오류를 설명해줘"},

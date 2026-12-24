@@ -9,6 +9,10 @@ REGION_ENV = "MEDIA_BRIDGE_V2_REGION"
 GRADE_ENV = "MEDIA_BRIDGE_V2_SECURITY_GRADE"
 REGION_HEADER = "X-Media-Bridge-Region"
 GRADE_HEADER = "X-Media-Bridge-Security-Grade"
+MEDIA_POLICY_DENIED_CODE = "media_policy_denied"
+MEDIA_POLICY_DENIED_MESSAGE = (
+    "The declared region or security grade does not allow media processing here."
+)
 SECURITY_GRADES = ("PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED")
 
 

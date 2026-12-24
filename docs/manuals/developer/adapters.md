@@ -13,6 +13,12 @@ provider transport를 실행한다.
 4. 외부 extension 또는 plugin이 target echo, input/output digest, HMAC과 잔존 media를 검증한다.
 5. 성공한 body만 provider에 전달한다. 오류·timeout·unknown build는 provider 호출 0회다.
 
+이미지나 PDF가 있는 `/v1/prepare`와 `/mcp` 요청은 `X-Media-Bridge-Region`과
+`X-Media-Bridge-Security-Grade`를 각각 한 번 보내야 한다. 지역이 Gateway와 같고 등급이 Gateway
+이하일 때만 변환한다. 아니면 외부 호출 전에 `media_policy_denied`로 거절한다(`/v1/prepare`는
+HTTP 403, `/mcp`는 도구 결과의 `error`). `GatewayPrepareClient`에는 `media_region`과
+`media_security_grade`를 함께 지정한다. 글자만 있는 요청에는 필요 없다.
+
 Adapter SDK는 Core·Control DB를 import하지 않는다. legacy sealed OmniRoute downstream은
 한 릴리스 동안 `media_bridge.omniroute_adapter`에서 새 package로 re-export한다.
 
