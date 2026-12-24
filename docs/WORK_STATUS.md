@@ -1150,3 +1150,22 @@ Git: `codex/manual-integrated-revision` / 원격 추적 `origin/codex/manual-int
 - 검증: 이전 이미지와 acquisition.py, backends.py, gate.py, pdf_pipeline.py, transaction.py, 설치 정보만 달랐고 설정 차이는 이미지 태그 한 줄이다. 재시작 0, 오류 로그 0. DB 버전·공급자·경로·단가·예산·설정 버전·호출 기록 수(37)는 전과 같다. 운영 컨테이너에서 동시 변환 4개, 큰 이미지 2개 제한 값을 읽어 확인했다. 키 없는 /v1/chat/completions, /v1/responses, /v1/prepare, /mcp/v2는 401이다.
 - 미검증: 교체 후 키로 보낸 요청의 실제 성공(교체 직후라 아직 없음), 실제 공급자로 동시에 변환하는 것과 그 시간, Upstage와 Anthropic의 분당 호출 한도.
 - 검증 근거: 추가 직전 WORK_STATUS 220023 bytes, SHA256 7751938442E78290C5E0321A2313F2756701CEA3A4BCBEA5CE71AE2A16BBA414.
+
+### 2026-12-24 — 동시 변환 취소·시간 초과 보완과 Eoul 경로 지연 확인(병합·배포 전)
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 지시로 PR #68의 취소·시간 초과 동작을 확인하고 결함을 고쳤다. 로컬 브랜치 claude/stop-abandoned-conversions에만 있고 운영은 Data 49a482f, Control a588501 그대로다.
+- 판정: 이미지 지연 문제는 해결됐다고 보지 않는다. 32장 모의 측정(112초에서 31초)은 직접 경로의 정상 처리만 본 것이다. PR #68은 /mcp/v2에 적용되지 않으며, 실제 Claude Desktop 이미지 요청의 지연은 아직 측정하지 못했다.
+- 찾은 결함(운영 49a482f에 있음): 직접 경로와 /v1/prepare, /mcp에서 이미지 9장을 변환하는 중 연결을 끊으면 이미 보낸 4건에서 멈추지 않고 18건을 모두 보냈다. 서버 안에서 변환 작업이 취소되면 보낸 호출이 끊겨 정산되지 않고 임시 파일도 지우지 않았다.
+- 고친 내용: 연결이 끊기면 새 공급자 호출과 모델 요청을 보내지 않는다. 이미 보낸 호출은 끝까지 기다려 정산하고 임시 파일을 지운다.
+- 검증(실제 서버 프로세스와 소켓, 임시 PostgreSQL 16, 가짜 공급자): 네 경로에서 OCR 중과 사진 설명 중에 각각 끊어 8건 PASS. 보낸 호출은 모두 SETTLED, 남은 예약 0, 임시 파일 0, 모델 요청 0. 공급자 시간 초과 1건은 HOLD로 남고 같이 보낸 3건은 SETTLED, 새 호출 0. 내부 취소 1건 PASS.
+- 전체 시험: 1020 PASS, 7 SKIP, 3 FAIL(Windows os.O_DIRECTORY, 기존과 같음). Ruff, mypy 통과.
+- /mcp/v2 동작(임시 시험, 8장): 2장째에서 연결을 끊어도 8장을 모두 변환하고 전액 정산했으며 임시 파일은 0이다. 결과는 요청한 쪽에 전달되지 않는다. 이번에 고치지 않았다.
+- /mcp/v2 지연(운영 기록 5건, 모두 시험용 키, 이미지 18~29 KB): 티켓 접수부터 모델 요청 시작까지 OCR만 1장 2.10초, OCR과 사진 설명 1장 4.42초와 4.44초, 2장 6.21초, 8장 26.13초. 모델 구간은 0.41~1.09초다. 8장은 공급자 호출 합계 25.76초가 거의 전부다. 두 서버 시계 차이는 보정하지 않았다.
+- Eoul 담당 회신(2026-12-24): 실제 Claude Desktop에서 온 이미지 변환 기록은 없다. 견적과 변환을 합친 제한은 60초이고, 넘으면 연결을 끊고 재시도하지 않으며 예약은 다음 정산 요청 때까지 보류된다. 이미지를 받는 모델을 고르면 Bridge 변환을 거치지 않거나 Bridge의 /v1/chat/completions로 간다.
+- 미검증: 실제 Claude Desktop 이미지 요청의 전체 시간, 큰 사진 8장이 60초 안에 끝나는지, 실제 공급자로 하는 동시 변환. 이 PC의 Claude Desktop은 지금 Eoul이 아닌 일반 모드라 측정하려면 모드를 바꾸고 앱을 다시 시작해야 한다. 컨테이너가 강제로 종료되면 진행 중이던 호출은 정산되지 않는다.
+- 다음 순서: 승인 후 병합하고 Data를 배포한다. 이어서 Claude Desktop 실측과 /mcp/v2 지연 개선을 정한다.
+- 검증 근거: 추가 직전 WORK_STATUS 221624 bytes, SHA256 0FA5829E2C7D1BBD7A7036BC40AC9FDA089FA275ACE70865F5E17ACD86985780.
+
+PMO-REVIEW MB-CANCEL-1 design {"basis": "29f4b5dc41ffda38a1988746adc64139eb3b23e7f4722360353a615436d06a86", "reviewer": "어울(Claude Code, Project Main)", "checks": {"goal": ["PASS", "DESIGN §4.3", "요청자가 떠난 뒤 비용이 늘지 않고 보낸 호출은 정산되며 임시 파일이 남지 않는 것을 결과로 정함"], "actions": ["PASS", "DESIGN §4.3 표", "요청자 조작은 연결 끊기 하나뿐이고 나머지 두 상황은 자동 처리"], "automation": ["PASS", "DESIGN §4.3 표 네 번째 열", "중단, 정산, 삭제를 모두 제품이 하며 별도 취소 요청을 요구하지 않음"], "defaults": ["N/A", "DESIGN §4.3", "새 설정이나 한도를 만들지 않음. 항상 적용되는 동작"], "access": ["PASS", "DESIGN §4.3, §5 API 키·tenant", "기존 인증과 지역 정책을 그대로 쓰며 권한을 추가하지 않음"], "recovery": ["PASS", "DESIGN §4.3 표 다섯 번째 열", "재요청, HOLD 대조, 강제 종료 한계를 적음"], "ui": ["N/A", "DESIGN §4.3", "화면이 없는 호출 경로 동작이라 시안 대상이 아님"]}}
+
+PMO-REVIEW MB-CANCEL-1 plan {"basis": "59727c1bf92a00c8d5110e68959a3e3ec93c4f22df7a3cdeada8a277e342f7bc", "reviewer": "어울(Claude Code, Project Main)", "checks": {"coverage": ["PASS", "WORK_PLAN MB-CANCEL-1", "설계의 세 상황이 각각 시험으로 이어짐"], "dependencies": ["PASS", "WORK_STATUS 이미지 동시 변환 병합·배포", "PR #68이 main과 운영에 반영됨. 해당 업무에는 PMO-REVIEW 기록이 없고 당시 배포 검증 기록으로 대조함"], "acceptance": ["PASS", "WORK_PLAN MB-CANCEL-1 GREEN", "새 호출 0, SETTLED, 예약 0, 파일 0으로 수치 기준을 둠"], "tests": ["PASS", "WORK_PLAN MB-CANCEL-1 RED·시험", "수정 전 실패하는 시험과 시간 초과, 내부 취소 시험을 포함"], "readiness": ["PASS", "2026-12-24 신산님 지시와 병합·배포 승인", "취소 동작 확인 지시와 이번 수정의 병합·배포 승인을 받음. 설계·계획 항목은 구현 뒤에 보완해 사후 검수함"]}}

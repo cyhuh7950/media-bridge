@@ -7,6 +7,8 @@ import base64
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Sequence
+from contextlib import suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal, Protocol
@@ -37,6 +39,10 @@ from media_bridge.workspace import CleanupError, TemporaryMediaWorkspace
 ConversionProfile = Literal["generic", "error_screenshot", "document"]
 # How many media items of one request are converted at the same time.
 _PARALLEL_MEDIA = 4
+# Set once the caller of the current request has disconnected, so nobody will read the result.
+caller_gone: ContextVar[asyncio.Event | None] = ContextVar("caller_gone", default=None)
+# The event loop keeps only weak references to tasks; these may outlive a cancelled request.
+_conversions: set[asyncio.Task[None]] = set()
 
 
 class Sanitizer(Protocol):
@@ -101,7 +107,7 @@ class _ConvertedMedia:
 
 
 class _ConversionStoppedError(Exception):
-    """Another item of the same request failed, so this one goes no further."""
+    """The request failed or was abandoned, so this item goes no further."""
 
 
 def _canonical_digest(value: object) -> str:
@@ -274,8 +280,8 @@ class PreRequestGate:
     ) -> list[ConvertedContext]:
         """Convert the media of several messages, a few items at a time.
 
-        The first failure starts nothing new, but calls already sent are awaited: cutting
-        one off would leave its cost unsettled.
+        A failure, a departed caller or a cancellation starts nothing new, but calls already
+        sent run to their end: cutting one off would leave its cost unsettled.
         """
         if self.analysis_profile is None:
             raise GateFailureError(
@@ -291,23 +297,43 @@ class PreRequestGate:
         waiting = iter(enumerate(jobs))
         converted: dict[int, _ConvertedMedia] = {}
         failures: dict[int, Exception] = {}
+        gone = caller_gone.get()
+        cancelled = False
+
+        def abandoned() -> bool:
+            return cancelled or (gone is not None and gone.is_set())
+
+        def stopped() -> bool:
+            return bool(failures) or abandoned()
 
         async def work() -> None:
-            for position, (part, number, profile) in waiting:
+            while not stopped():
+                position, job = next(waiting, (None, None))
+                if position is None or job is None:
+                    return
+                part, number, profile = job
                 try:
                     converted[position] = await self._convert_media(
-                        part, number, profile, tenant_id=tenant_id, stopped=lambda: bool(failures)
+                        part, number, profile, tenant_id=tenant_id, stopped=stopped
                     )
                 except _ConversionStoppedError:
                     return
                 except Exception as failure:
                     failures[position] = failure
-                if failures:
-                    return
 
-        await asyncio.gather(*[work() for _ in range(min(_PARALLEL_MEDIA, len(jobs)))])
+        workers = [asyncio.create_task(work()) for _ in range(min(_PARALLEL_MEDIA, len(jobs)))]
+        for worker in workers:
+            _conversions.add(worker)
+            worker.add_done_callback(_conversions.discard)
+        try:
+            await asyncio.shield(asyncio.gather(*workers))
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
         if failures:
             raise failures[min(failures)]
+        if jobs and abandoned():
+            raise GateFailureError("caller_disconnected", "The caller disconnected.")
 
         results = iter([converted[position] for position in range(len(jobs))])
         return [
@@ -419,6 +445,10 @@ class PreRequestGate:
                 "conversion_failed",
                 "Media conversion failed safely.",
             )
+        except BaseException:
+            with suppress(CleanupError):
+                workspace.cleanup()
+            raise
         try:
             workspace.cleanup()
         except CleanupError:

@@ -41,6 +41,7 @@ from media_bridge.contracts_v2 import (
     InteropV2Result,
     provider_call_allowed,
 )
+from media_bridge.gate import caller_gone
 from media_bridge.mcp_server import build_mcp_server
 from media_bridge.mcp_v2_server import AccountingTools, build_mcp_v2_server
 from media_bridge.media_policy import (
@@ -143,6 +144,46 @@ def enforce_v2_provider_boundary(result: InteropV2Result) -> None:
 
     if not provider_call_allowed(result):
         raise ValueError("v2 result is not authorized for provider execution")
+
+
+# /mcp/v2 is left out: a repeated request may still collect its accounted result.
+_STOP_WHEN_CALLER_LEAVES = frozenset(
+    {"/v1/chat/completions", "/v1/responses", "/v1/prepare", "/mcp"}
+)
+
+
+@asynccontextmanager
+async def _noticing_disconnect(receive: Receive) -> AsyncIterator[Receive]:
+    """Let image conversion stop once the caller leaves; the server itself never says so."""
+
+    gone = asyncio.Event()
+    watcher: asyncio.Task[None] | None = None
+
+    async def watch() -> None:
+        while (await receive())["type"] != "http.disconnect":
+            pass
+        gone.set()
+
+    async def forward() -> Message:
+        nonlocal watcher
+        if watcher is not None:
+            await gone.wait()
+            return {"type": "http.disconnect"}
+        message = await receive()
+        if message["type"] == "http.disconnect":
+            gone.set()
+        elif not message.get("more_body", False):
+            watcher = asyncio.create_task(watch())
+        return message
+
+    token = caller_gone.set(gone)
+    try:
+        yield forward
+    finally:
+        caller_gone.reset(token)
+        if watcher is not None:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
 
 
 class DataPlaneAuthMiddleware:
@@ -290,7 +331,11 @@ class DataPlaneAuthMiddleware:
             await send(message)
 
         try:
-            await self._app(scope, receive, capture_status)
+            if path in _STOP_WHEN_CALLER_LEAVES:
+                async with _noticing_disconnect(receive) as forward:
+                    await self._app(scope, forward, capture_status)
+            else:
+                await self._app(scope, receive, capture_status)
         finally:
             status_code = current_event_status.get()
             model_id = current_event_model.get()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
 import threading
 import time
 from collections.abc import Iterator
@@ -155,3 +156,29 @@ async def test_pdf_library_is_never_used_by_two_threads(monkeypatch: pytest.Monk
 
     assert overlap.peak == 1
     assert [len(rendered) for rendered in pages] == [1] * 4
+
+
+@pytest.mark.asyncio
+async def test_cancelled_conversion_finishes_sent_calls_and_removes_its_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    media = tmp_path / "media"
+    media.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(media))
+    ocr, vision = SlowOcr(), CountingVision()
+    transaction, downstream = _transaction(tmp_path, ocr=ocr, vision=vision)
+    running = asyncio.create_task(
+        transaction.invoke(conversation("/v1/responses", [("user", "Now", 9)]), subject=_subject())
+    )
+    while ocr.started < 4:
+        await asyncio.sleep(0.001)
+    assert len(list(media.iterdir())) == 4
+
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    await asyncio.sleep(0.2)
+
+    assert (ocr.started, ocr.finished, vision.calls) == (4, 4, 0)
+    assert list(media.iterdir()) == []
+    assert downstream.requests == []
