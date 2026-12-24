@@ -129,6 +129,24 @@
 
 **완료 조건:** 필수 테스트·typecheck·lint·build·브라우저·DB·Provider·OmniRoute 검증이 모두 통과하고, 미검증 범위를 문서에 명시한다.
 
+### MB-CANCEL-1: 동시 변환 중 취소와 시간 초과
+
+**설계 추적:** DESIGN §4.3 MB-CANCEL-1. 검수·진행 기록은 WORK_STATUS의 `PMO-REVIEW MB-CANCEL-1`에 누적한다.
+
+**선행 작업:** PR #68 동시 변환(main 49a482f, 운영 Data 배포 완료).
+
+**수정 대상:** `media_bridge/gate.py`, `media_bridge_gateway/app.py`, `docs/manuals/developer/gateway.md`
+
+**RED:** 실제 서버에 9장을 보내고 OCR 중과 사진 설명 중에 연결을 끊으면 남은 호출까지 모두 전송되는 것, 내부 취소 때 보낸 호출이 끝나지 않는 것을 재현한다.
+
+**GREEN:** 네 경로 모두 끊긴 뒤 새 공급자 호출과 모델 요청 0건, 보낸 호출 전부 SETTLED, 남은 예약 0, 임시 파일 0. 공급자 시간 초과는 해당 호출만 HOLD이고 나머지는 SETTLED. 순서 유지와 정상 정산 등 기존 시험에 새 실패가 없다.
+
+**시험:** `tests/control/integration/test_abandoned_conversions.py`, `tests/gateway/integration/test_parallel_images.py`, 전체 시험. 환경은 임시 PostgreSQL 16, 실제 uvicorn 서버와 소켓, 가짜 공급자다.
+
+**배포·복귀:** 신산님 승인 뒤 Data만 교체한다. DB 변경은 없고 직전 이미지로 되돌린다.
+
+**제외:** `/mcp/v2` 취소와 지연, 실제 Claude Desktop 지연 측정, 실제 공급자를 쓰는 시험.
+
 ## 4. 통합·branch·checkpoint
 
 각 Stage는 RED 테스트 → 최소 구현 → GREEN → 해당 범위 검증 → commit → SSH alias push 순서로 진행한다. branch는 최신 `origin/main`에서 하나만 만들고 `.worktree`에서 checkout한다. PR은 정확한 검증 commit으로만 생성하며, main 병합 후 merged-main smoke와 branch/worktree 삭제를 수행한다.

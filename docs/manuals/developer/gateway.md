@@ -63,6 +63,10 @@ selector, HMAC digest, scopes, expiry, revoked 정보만 들어간다. 원문은
 - image/PDF는 요청마다 4개까지 동시에 변환하고 결과는 원래 순서대로 넣는다. 하나가
   실패하면 새 호출을 시작하지 않고, 이미 보낸 호출은 끝까지 기다려 정산한다. PDF 한 개의
   쪽들은 차례로 변환한다. `/mcp/v2`는 견적 순서대로 정산하므로 한 장씩 처리한다.
+- 변환 중 client 연결이 끊기면(취소, 앞단 시간 초과) 남은 호출과 모델 요청을 보내지 않고,
+  이미 보낸 호출의 정산과 임시 파일 삭제를 마친다. 공급자가 시간 초과로 답하지 않은 호출은
+  청구 여부를 알 수 없어 예약액을 `HOLD`로 남긴다. `/mcp/v2`는 예외로, 연결이 끊겨도
+  남은 이미지까지 변환하고 모두 정산한다.
 - Vision passthrough도 exact active capability와 PDF verified flag를 요구한다.
 - `previous_response_id`는 Gateway가 성공 뒤 저장한 같은 credential·tenant의 sanitized
   state만 참조한다. 변환이 끝나 원본 media/reference가 0개인 state는 media-tainted가
