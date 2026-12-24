@@ -1173,3 +1173,14 @@ PMO-REVIEW MB-CANCEL-1 plan {"basis": "59727c1bf92a00c8d5110e68959a3e3ec93c4f22d
 PMO-REVIEW MB-CANCEL-1 implementation {"basis": "5974dfc5fafe68072e539d7d350d1d7c2c625bceec01410b718f3d1207df0a15", "reviewer": "어울(Claude Code, Project Main)", "checks": {"flow": ["PASS", "app.py _noticing_disconnect, gate.py extract_contexts", "실제 소켓 끊김이 감지되어 변환 중단까지 이어지는 것을 네 경로 시험으로 확인"], "controls": ["PASS", "test_abandoned_conversions.py", "연결을 끊는 것만으로 동작하고 다른 조작이 없음"], "defaults": ["N/A", "git diff 49a482f", "이번 변경에 설정값 추가 없음"], "hardcoding": ["PASS", "git diff 49a482f", "이번 변경에 새 한도 없음. 적용 경로 목록은 API 계약. 동시 4개 상수는 PR #68에서 들어온 값으로 설정화 여부를 별도 결정 대상으로 남김"], "access": ["PASS", "app.py DataPlaneAuthMiddleware", "인증과 요청 제한을 통과한 뒤에만 감지가 시작되고 정책 시험이 그대로 통과"], "login": ["N/A", "git diff 49a482f", "로그인 기능을 건드리지 않음"], "core": ["PASS", "test_abandoned_conversions.py 9건, test_parallel_images.py 8건", "수정 전에는 9장의 18건을 모두 보냈고 수정 후 보낸 건에서 멈춤. 공급자는 가짜이며 실제 공급자 호출은 범위 밖"]}}
 
 PMO-REVIEW MB-CANCEL-1 integration {"basis": "b47a676346b3fb0f1c8c3f85c6db255a4bec27b79442507795c815b38092a81b", "reviewer": "어울(Claude Code, Project Main)", "checks": {"outcome": ["PASS", "test_abandoned_conversions.py, 운영 프록시 설정 조회", "끊긴 뒤 새 호출과 모델 요청 0건. 운영 프록시는 proxy_ignore_client_abort off라 끊김을 전달함. 운영에서 실제로 끊어 보는 시험은 하지 않음"], "usability": ["PASS", "test_abandoned_conversions.py", "일반 호출 키와 기본 설정으로 시험했고 호출자가 바꿀 것이 없음"], "recovery": ["PASS", "시간 초과 시험, 내부 취소 시험", "시간 초과는 해당 건만 HOLD, 나머지는 정산되고 오류 코드가 전달됨"], "persistence": ["PASS", "임시 PostgreSQL의 정산 표 재조회", "서버 종료 뒤 다시 읽어 SETTLED와 남은 예약 0을 확인"], "regression": ["PASS", "WORK_STATUS 전체 시험 기록", "1020 PASS, 7 SKIP. 실패 3건은 이전부터 있던 Windows os.O_DIRECTORY 문제로 새 실패 없음"]}}
+
+### 2026-12-24 — 동시 변환 취소·시간 초과 보완 병합·배포
+
+- 재개 요약: 담당 어울(Claude Code). 신산님 승인("병합·배포 진행")으로 PR #70을 병합(main 7cd521e)하고 Data를 2026-12-24T12:45:10Z(21:45 KST)에 교체했다. 12:45:17Z에 healthy였다. Control은 a588501 그대로다.
+- 배포본: media-bridge-data 0.1.0-sinsan-7cd521e. overlay는 서버 stop-abandoned-7cd521e/compose.u12-accounting.yaml이다.
+- 복귀: parallel-images-49a482f/compose.u12-accounting.yaml로 Data만 되돌린다. DB 구조 변경은 없다. 되돌리면 연결이 끊긴 뒤에도 남은 이미지를 모두 변환하는 결함이 돌아온다.
+- 병합 전 검수: 새 PMO 검수 절차에 따라 MB-CANCEL-1의 설계·계획·구현·통합 판정을 기록하고 merge 검사 PASS를 확인했다. 설계·계획 항목은 구현 뒤에 보완한 사후 검수다. 작업 폴더의 미추적 .serena/ 때문에 검사가 막혀 같은 커밋의 깨끗한 복제본에서 검사했다.
+- 검증: 이전 이미지와 gate.py, app.py, 설치 정보만 달랐고 설정 차이는 이미지 태그 한 줄이다. 재시작 0, 오류 로그 0. DB 버전·공급자·경로·단가·예산·설정 버전·호출 기록 수(37)는 전과 같다. 배포 이미지를 네트워크 없이 따로 띄워 9장 변환 중 연결 끊김과 내부 취소를 시험했고, 둘 다 보낸 4건만 끝나고 새 호출 0, 임시 파일 0이었다. 키 없는 다섯 경로는 401이고 교체 뒤 키로 보낸 글자 요청 2건은 200이다.
+- 미검증: 운영에서 실제로 연결을 끊은 이미지 요청, 실제 공급자로 하는 동시 변환, 실제 Claude Desktop 이미지 지연.
+- 남은 문제: /mcp/v2는 한 장씩 처리하고 연결이 끊겨도 끝까지 변환해 정산한다. 동시 변환 수 4는 설정이 아닌 코드 상수다. 지연 문제는 해결로 판정하지 않는다.
+- 검증 근거: 추가 직전 WORK_STATUS 229358 bytes, SHA256 CA9C6A05DB4213D618C6E71364E00F8B9DC3BAA448310E3481B3C316BEA59310.
