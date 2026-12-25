@@ -1,5 +1,7 @@
 # Media Bridge 관리 매뉴얼
 
+관리 콘솔의 [초기 설정과 실습](../MEDIA_BRIDGE_OPERATIONS_MANUAL.md#login), [화면별 사용법](../MEDIA_BRIDGE_OPERATIONS_MANUAL.md#index), [장애 대응](../MEDIA_BRIDGE_OPERATIONS_MANUAL.md#help)을 먼저 확인하세요. 아래 명령은 해당 이름의 사용자 서비스가 설치된 환경에서만 사용합니다. 개인용 시작과 중지는 [npm CLI 사용법](../user/npm-cli.md)을 참고하세요.
+
 ## 시작·중지
 
 ```bash

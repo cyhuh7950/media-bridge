@@ -1,7 +1,6 @@
 # OpenCodex 연결
 
-> 이 문서는 npm CLI의 설정·lifecycle과 실제 OpenCodex 연동을 구분합니다. 현재
-> Media Bridge CLI에는 별도 Web 설정 화면이나 `8766/status` 서비스가 없습니다.
+개인용은 `mb start` 후 `mb gui`로 [설정 화면](../MEDIA_BRIDGE_OPERATIONS_MANUAL.md#localclient)을 엽니다. 앱에서 사용할 주소는 **코딩 에이전트 → 연결 정보 확인**에서 확인합니다.
 
 ## 연결 주소
 

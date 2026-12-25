@@ -1,4 +1,6 @@
-# 소비자 프로그램 연동 메뉴얼
+# 소비자 프로그램 연동 매뉴얼
+
+배포형 Gateway를 사용하는 앱은 먼저 [기본 주소와 접근 키 설정](../MEDIA_BRIDGE_OPERATIONS_MANUAL.md#lab)을 확인하세요. 아래의 고정 주소와 명령은 당시 설치 환경의 연동 기록입니다. 현재 개인용은 [로컬 연결](../MEDIA_BRIDGE_OPERATIONS_MANUAL.md#localclient)을 따릅니다.
 
 상태: 2026-09-15 확인 기준
 
@@ -265,4 +267,3 @@ Eoul Agent를 직접 Media Bridge에 연결하려면 Eoul Agent에 Responses cli
 - Eoul Agent는 현재 설정 파일만으로 직접 연결된다는 근거가 없으며, Gateway 경유 또는 별도 Responses connector 구현이 필요합니다.
 
 이 문서는 소비자 측 설정 절차를 기록한 것이며 Media Bridge 소스·배포·런타임 설정을 변경하지 않습니다.
-

@@ -1,5 +1,7 @@
 # Media Bridge 처음 사용하기
 
+[예제 문서 준비](../MEDIA_BRIDGE_OPERATIONS_MANUAL.md) 후 [개인용 화면 실습](../MEDIA_BRIDGE_OPERATIONS_MANUAL.md#personal)을 진행하세요. 관리자가 Gateway 주소와 키를 제공했다면 [외부 앱 연결](../MEDIA_BRIDGE_OPERATIONS_MANUAL.md#lab)로 이동하세요.
+
 일반 사용자는 Python, Docker, PostgreSQL 또는 `.deb` 명령을 입력하지 않습니다.
 
 ## 1. 설치
