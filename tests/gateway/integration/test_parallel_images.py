@@ -8,10 +8,12 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 import pytest
+from PIL import Image
 
 from media_bridge import backends
 from media_bridge.backends import BackendStatus, OcrResult, VisionResult, image_without_metadata
@@ -19,6 +21,19 @@ from media_bridge.pdf_pipeline import PdfiumPageRenderer, pdfium
 from tests.gateway.integration.test_history_images import conversation, sent_turns
 from tests.gateway.integration.test_image_input_limits import asset, image_bytes, prepare
 from tests.gateway.integration.test_responses_transaction import _pdf, _subject, _transaction
+
+
+def numbered(body: dict[str, Any]) -> dict[str, Any]:
+    """Give each image its place in the conversation as its color, for SlowOcr to read."""
+    number = 0
+    for message in body["input"]:
+        for index, part in enumerate(message["content"]):
+            if part["type"] == "input_image":
+                number += 1
+                data = asset(image_bytes("PNG", f"#0000{number:02x}"))["inline_base64"]
+                url = f"data:image/png;base64,{data}"
+                message["content"][index] = {**part, "image_url": url}
+    return body
 
 
 class SlowOcr:
@@ -31,20 +46,21 @@ class SlowOcr:
         if not held:
             self.answers.set()
 
-    async def extract(self, **_kwargs: Any) -> OcrResult:
+    async def extract(self, *, data: bytes, **_kwargs: Any) -> OcrResult:
         self.started += 1
         number = self.started
         self.running += 1
         self.peak = max(self.peak, self.running)
         await self.answers.wait()
-        if self.fail_at is not None:
-            await self.four_started()
+        await self.four_started()
         await asyncio.sleep(0.01 if number == self.fail_at else 0.05 - 0.005 * (number % 4))
         self.running -= 1
         self.finished += 1
         if number == self.fail_at:
             return OcrResult(BackendStatus.FAILURE, error_code="timeout")
-        return OcrResult(BackendStatus.SUCCESS, text=f"TEXT-{number}.")
+        with Image.open(BytesIO(data)) as image:
+            color = image.convert("RGB").getpixel((0, 0))
+        return OcrResult(BackendStatus.SUCCESS, text=f"TEXT-{color[2]}.")
 
     async def four_started(self) -> None:
         async with asyncio.timeout(10):
@@ -67,7 +83,7 @@ async def test_images_of_one_message_run_four_at_a_time_in_order(tmp_path: Path)
     transaction, downstream = _transaction(tmp_path, ocr=ocr)
 
     result = await transaction.invoke(
-        conversation("/v1/responses", [("user", "Compare", 9)]), subject=_subject()
+        numbered(conversation("/v1/responses", [("user", "Compare", 9)])), subject=_subject()
     )
 
     assert result.status == "completed", result.error
@@ -83,7 +99,9 @@ async def test_images_of_different_turns_share_the_four_places(tmp_path: Path) -
     transaction, downstream = _transaction(tmp_path, ocr=ocr)
     turns = [("user", f"Turn {n}", 1 + n % 2) for n in range(6)] + [("user", "Next", 0)]
 
-    result = await transaction.invoke(conversation("/v1/responses", turns), subject=_subject())
+    result = await transaction.invoke(
+        numbered(conversation("/v1/responses", turns)), subject=_subject()
+    )
 
     assert result.status == "completed", result.error
     assert (ocr.peak, ocr.finished) == (4, 9)
