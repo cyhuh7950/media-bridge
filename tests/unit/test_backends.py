@@ -437,6 +437,44 @@ async def test_ocr_no_text_malformed_and_timeout_are_typed(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("body", "status", "code"),
+    [
+        # Document Parse answers a photo without any text with an empty requested format.
+        (
+            {"content": {"html": "", "markdown": "", "text": ""}, "elements": []},
+            BackendStatus.NO_TEXT,
+            None,
+        ),
+        ({"content": {"markdown": " \n"}}, BackendStatus.NO_TEXT, None),
+        ({"content": {"markdown": "", "text": "Hello"}}, BackendStatus.SUCCESS, None),
+        # A missing or mistyped requested format is still a broken answer.
+        ({"content": {"html": ""}}, BackendStatus.FAILURE, "invalid_response"),
+        ({"content": {"markdown": None}}, BackendStatus.FAILURE, "invalid_response"),
+        ({"content": {}}, BackendStatus.FAILURE, "invalid_response"),
+        ({}, BackendStatus.FAILURE, "invalid_response"),
+    ],
+)
+async def test_empty_document_parse_result_is_no_text(
+    body: dict[str, object], status: BackendStatus, code: str | None
+) -> None:
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={**body, "usage": {"pages": 1}})
+
+    async with _client(httpx.MockTransport(handler)) as client:
+        backend = UpstageOcrBackend(
+            endpoint="https://ocr.example/v1",
+            api_key_env=None,
+            credential_loader=lambda: "synthetic",
+            client=client,
+        )
+        result = await backend.extract(data=PNG, mime_type="image/png", filename=None)
+
+    assert (result.status, result.error_code) == (status, code)
+    assert result.evidence is not None and result.evidence.metrics == {"pages": 1}
+
+
+@pytest.mark.asyncio
 async def test_vision_backend_extracts_description(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TEST_VISION_KEY", "vision-secret")
 

@@ -146,6 +146,8 @@ def enforce_v2_provider_boundary(result: InteropV2Result) -> None:
         raise ValueError("v2 result is not authorized for provider execution")
 
 
+# nginx otherwise holds small pieces until its 16 KiB TLS buffer is full.
+_STREAM_HEADERS = {"X-Accel-Buffering": "no"}
 _STOP_WHEN_CALLER_LEAVES = frozenset(
     {"/v1/chat/completions", "/v1/responses", "/v1/prepare", "/mcp", "/mcp/v2"}
 )
@@ -750,7 +752,7 @@ def build_gateway_app(
                     safe_stream(),
                     status_code=gateway_response.status_code,
                     media_type=gateway_response.content_type,
-                    headers=response_headers,
+                    headers={**_STREAM_HEADERS, **(response_headers or {})},
                 )
             return Response(
                 content=gateway_response.body,
@@ -838,6 +840,7 @@ def build_gateway_app(
                     safe_chat_stream(),
                     status_code=gateway_response.status_code,
                     media_type="text/event-stream",
+                    headers=_STREAM_HEADERS,
                 )
             try:
                 converted = chat_response_from_responses(

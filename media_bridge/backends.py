@@ -400,6 +400,9 @@ class UpstageOcrBackend:
                 value = content.get(field)
                 if isinstance(value, str) and value.strip():
                     return value.strip()
+            # The requested format is present but blank: the image has no text.
+            if isinstance(content.get("markdown"), str):
+                return ""
         if isinstance(content, str) and content.strip():
             return content.strip()
         return None
