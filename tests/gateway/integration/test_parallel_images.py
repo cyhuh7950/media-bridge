@@ -24,21 +24,32 @@ from tests.gateway.integration.test_responses_transaction import _pdf, _subject,
 class SlowOcr:
     """Later calls finish sooner, so results arrive in the opposite order."""
 
-    def __init__(self, *, fail_at: int | None = None) -> None:
+    def __init__(self, *, fail_at: int | None = None, held: bool = False) -> None:
         self.started = self.finished = self.running = self.peak = 0
         self.fail_at = fail_at
+        self.answers = asyncio.Event()
+        if not held:
+            self.answers.set()
 
     async def extract(self, **_kwargs: Any) -> OcrResult:
         self.started += 1
         number = self.started
         self.running += 1
         self.peak = max(self.peak, self.running)
+        await self.answers.wait()
+        if self.fail_at is not None:
+            await self.four_started()
         await asyncio.sleep(0.01 if number == self.fail_at else 0.05 - 0.005 * (number % 4))
         self.running -= 1
         self.finished += 1
         if number == self.fail_at:
             return OcrResult(BackendStatus.FAILURE, error_code="timeout")
         return OcrResult(BackendStatus.SUCCESS, text=f"TEXT-{number}.")
+
+    async def four_started(self) -> None:
+        async with asyncio.timeout(10):
+            while self.started < 4:
+                await asyncio.sleep(0.001)
 
 
 class CountingVision:
@@ -175,18 +186,19 @@ async def test_cancelled_conversion_finishes_sent_calls_and_removes_its_files(
     media = tmp_path / "media"
     media.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(media))
-    ocr, vision = SlowOcr(), CountingVision()
+    # Held answers keep a slow computer from finishing a call before the cancellation.
+    ocr, vision = SlowOcr(held=True), CountingVision()
     transaction, downstream = _transaction(tmp_path, ocr=ocr, vision=vision)
     running = asyncio.create_task(
         transaction.invoke(conversation("/v1/responses", [("user", "Now", 9)]), subject=_subject())
     )
-    while ocr.started < 4:
-        await asyncio.sleep(0.001)
+    await ocr.four_started()
     assert len(list(media.iterdir())) == 4
 
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
         await running
+    ocr.answers.set()
     await asyncio.sleep(0.2)
 
     assert (ocr.started, ocr.finished, vision.calls) == (4, 4, 0)
