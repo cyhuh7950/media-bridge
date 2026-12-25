@@ -1,5 +1,7 @@
 # Media Bridge 연결과 시험
 
+[개인용 화면별 시험](../MEDIA_BRIDGE_OPERATIONS_MANUAL.md#localclient)과 [배포형 테스트 랩](../MEDIA_BRIDGE_OPERATIONS_MANUAL.md#preview)에서 각 단계의 입력값과 결과를 비교할 수 있습니다.
+
 ## 시작 확인
 
 ```bash
