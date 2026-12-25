@@ -1296,3 +1296,15 @@ PMO-REVIEW MB-V2-PARALLEL-1 plan {"basis": "5095a06a38bc69e981e605f792bf0cc25235
 - 동시 이미지 요청 대조: Eoul이 자기 쪽 수정 뒤 11:35:22 KST에 변환 2건을 동시에 보냈다. 공급자 호출 4건(OCR 2, 사진 설명 2)이 모두 HTTP 200, SETTLED, 보류 0, 합계 10,450 µ$다. 두 변환은 겹쳐 실행됐고 각각 약 4초 걸렸다. 오류 기록 0건.
 - 미검증: 동시 요청 2건의 최종 답은 Eoul의 결과를 아직 받지 않았다. 시험 파일 하나만 바뀌어 전체 테스트는 다시 실행하지 않았다.
 - 검증 근거: 추가 직전 WORK_STATUS 255101 bytes, SHA256 982863A0C4C95B3A108E6449D8647EADB1F8564DF632F6BCB4CFB637DF823277.
+
+### 2026-12-25 — 현재 상황과 저장소·배포서버 정리
+
+- 재개 요약: 담당 어울(Claude Code). 진행 중인 개발 작업은 없다. 음성 변환은 신산님 지시로 계속 보류한다(제안서 docs/superpowers/specs/2026-12-22-photo-audio-conversion-proposal.md §4). 새 작업은 신산님 지시로 시작한다.
+- 운영: Data 0.1.0-sinsan-fa373a6(stream-photo-fa373a6), Control 0.1.0-sinsan-a588501(prepare-policy-a588501). 두 컨테이너 정상, 정리 뒤 최근 30분 오류 기록 0건. Data 주소는 키 없이 401, 관리 화면은 200이다.
+- 앞 항목 보완: Eoul이 동시에 보낸 이미지 2건은 200이고 답도 맞았다(3184 빨간 원 6,481ms, 5729 파란 사각형 6,450ms). 앞 항목의 해당 미검증은 해소됐다.
+- 저장소: main 이외의 로컬 branch 13개를 삭제했다. 모두 main에 병합된 것을 확인했다. 원격 branch는 병합할 때 자동 삭제돼 main만 있다. 추가 worktree는 없다. 도구 캐시를 지우고 test-results(시험 이미지와 결과 37MB)는 휴지통으로 옮겼다.
+- 서버 이미지: Media Bridge 이미지는 29개에서 3개로 줄었다. 남긴 것은 운영 중인 2개와 복귀용 Data cc236b8이다. 일부는 이번 삭제 명령 전에 이미 없었고 지운 주체는 확인하지 못했다. 디스크 사용률은 80%에서 68%가 됐으며 다른 프로젝트의 정리도 섞인 값이다.
+- 서버 파일: 쓰지 않는 이전 설정(폴더 19개와 파일 3개)은 backups/old-deploy-configs-20261225.tar.gz로 묶어 대조한 뒤 원본을 지웠다. 운영 설정, 복귀용 accounted-parallel-cc236b8, 회계 키가 연결된 u12-candidate-3b00750, secrets, DB 백업 3개는 남겼다.
+- 복귀: 바로 되돌릴 수 있는 것은 Data cc236b8이다. 그보다 이전 버전과 이전 Control은 이미지가 없으므로 해당 커밋에서 다시 빌드하고 위 압축 파일의 설정을 풀어 써야 한다. 이전 항목에 적힌 복귀 명령은 그대로 실행할 수 없다.
+- 남긴 것(신산님 결정 필요): 보관된 변경 stash preserve-before-main-fast-forward-2026-09-24(파일 내용은 모두 커밋 이력에 있음), 서버의 /tmp/mb-login-response(34 bytes, 내용은 열지 않음). .serena는 도구 설정이라 남겼다.
+- 검증 근거: 추가 직전 WORK_STATUS 256863 bytes, SHA256 CC1B2C58AD48E8D9A0663FE0DD5CD9294957B734B9894D9CB64AFD0A3D921456.
