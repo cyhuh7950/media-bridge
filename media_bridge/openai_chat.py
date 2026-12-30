@@ -10,14 +10,15 @@ from typing import Any, cast
 
 
 class ChatNormalizationError(ValueError):
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, fields: tuple[str, ...] = ()) -> None:
         super().__init__(message)
         self.code = code
         self.safe_message = message
+        self.fields = fields
 
 
-def _error(message: str) -> ChatNormalizationError:
-    return ChatNormalizationError("invalid_request", message)
+def _error(message: str, *fields: str) -> ChatNormalizationError:
+    return ChatNormalizationError("invalid_request", message, fields)
 
 
 def _json_format(value: object) -> dict[str, Any]:
@@ -89,7 +90,7 @@ class TextGenerationOptions:
 
 
 def responses_generation_options(payload: dict[str, Any]) -> TextGenerationOptions:
-    if set(payload) - {
+    unsupported = set(payload) - {
         "model",
         "input",
         "stream",
@@ -102,38 +103,47 @@ def responses_generation_options(payload: dict[str, Any]) -> TextGenerationOptio
         "tool_choice",
         "parallel_tool_calls",
         "stream_options",
-    }:
-        raise _error("Text Provider request contains unsupported fields.")
+    }
+    if unsupported:
+        raise _error("Text Provider request contains unsupported fields.", *unsupported)
     instructions = payload.get("instructions")
     if "instructions" in payload and not isinstance(instructions, str):
-        raise _error("Instructions must be text.")
+        raise _error("Instructions must be text.", "instructions")
     cap = payload.get("max_output_tokens")
     if "max_output_tokens" in payload and (type(cap) is not int or cap <= 0):
-        raise _error("Output token limit must be a positive integer.")
+        raise _error("Output token limit must be a positive integer.", "max_output_tokens")
     output_format = None
     if "text" in payload:
         text = payload["text"]
         if not isinstance(text, dict) or set(text) != {"format"}:
-            raise _error("Text response format is malformed.")
-        output_format = _json_format(text["format"])
+            extra = set(text) - {"format"} if isinstance(text, dict) else set()
+            raise _error(
+                "Text response format is malformed.",
+                *([f"text.{name}" for name in extra] or ["text"]),
+            )
+        try:
+            output_format = _json_format(text["format"])
+        except ChatNormalizationError as error:
+            error.fields = ("text.format",)
+            raise
     if "store" in payload and payload["store"] is not False:
-        raise _error("Only store=false is supported.")
+        raise _error("Only store=false is supported.", "store")
     streaming = payload.get("stream", False)
     if type(streaming) is not bool:
-        raise _error("Stream must be boolean.")
+        raise _error("Stream must be boolean.", "stream")
     tools = None
     names: set[str] = set()
     if "tools" in payload:
         raw_tools = payload["tools"]
         if not isinstance(raw_tools, list) or not raw_tools:
-            raise _error("Tools must contain function declarations.")
+            raise _error("Tools must contain function declarations.", "tools")
         tools = []
         for raw in raw_tools:
             if not isinstance(raw, dict) or raw.get("type") != "function":
-                raise _error("Only function tools are supported.")
+                raise _error("Only function tools are supported.", "tools")
             function = raw.get("function", {k: v for k, v in raw.items() if k != "type"})
             if "function" in raw and set(raw) != {"type", "function"}:
-                raise _error("Function declaration is malformed.")
+                raise _error("Function declaration is malformed.", "tools")
             if (
                 not isinstance(function, dict)
                 or not set(function).issubset({"name", "description", "parameters", "strict"})
@@ -144,14 +154,14 @@ def responses_generation_options(payload: dict[str, Any]) -> TextGenerationOptio
                 or ("description" in function and not isinstance(function["description"], str))
                 or ("strict" in function and type(function["strict"]) is not bool)
             ):
-                raise _error("Function declaration is malformed.")
+                raise _error("Function declaration is malformed.", "tools")
             names.add(function["name"])
             tools.append({"type": "function", "function": function})
     choice = payload.get("tool_choice")
     if "tool_choice" in payload:
         if isinstance(choice, str):
             if choice not in {"none", "auto", "required"} or (choice == "required" and not names):
-                raise _error("Tool choice is unsupported.")
+                raise _error("Tool choice is unsupported.", "tool_choice")
         elif isinstance(choice, dict) and choice.get("type") == "function":
             function = choice.get("function", {"name": choice.get("name")})
             if (
@@ -161,13 +171,13 @@ def responses_generation_options(payload: dict[str, Any]) -> TextGenerationOptio
                 or not isinstance(function["name"], str)
                 or function["name"] not in names
             ):
-                raise _error("Tool choice does not name a declared function.")
+                raise _error("Tool choice does not name a declared function.", "tool_choice")
             choice = {"type": "function", "function": function}
         else:
-            raise _error("Tool choice is unsupported.")
+            raise _error("Tool choice is unsupported.", "tool_choice")
     parallel = payload.get("parallel_tool_calls")
     if "parallel_tool_calls" in payload and type(parallel) is not bool:
-        raise _error("Parallel tool calls must be boolean.")
+        raise _error("Parallel tool calls must be boolean.", "parallel_tool_calls")
     include_usage = None
     if "stream_options" in payload:
         stream_options = payload["stream_options"]
@@ -177,7 +187,7 @@ def responses_generation_options(payload: dict[str, Any]) -> TextGenerationOptio
             or set(stream_options) != {"include_usage"}
             or type(stream_options["include_usage"]) is not bool
         ):
-            raise _error("Stream options are unsupported.")
+            raise _error("Stream options are unsupported.", "stream_options")
         include_usage = stream_options["include_usage"]
     return TextGenerationOptions(
         instructions, output_format, cap, payload.get("store"),

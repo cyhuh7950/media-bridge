@@ -37,6 +37,7 @@ from media_bridge_gateway.contracts import (
     GatewayResponse,
     SealedGatewayRequest,
 )
+from media_bridge_gateway.events import log_rejected_fields
 from media_bridge_gateway.normalizer import digest_gateway_payload
 from media_bridge_gateway.provider_selection import (
     ProviderRouteCandidate,
@@ -45,6 +46,8 @@ from media_bridge_gateway.provider_selection import (
 )
 
 _RESPONSE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_TOOL_FIELDS = {"tools", "tool_choice", "parallel_tool_calls", "stream_options"}
+_OPTION_FIELDS = _TOOL_FIELDS | {"instructions", "text", "max_output_tokens", "store"}
 _REQUEST_NONCE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 
 
@@ -586,6 +589,7 @@ class ProviderResponsesDownstream:
         try:
             options = responses_generation_options(request.payload)
         except ChatNormalizationError as error:
+            log_rejected_fields(error.fields, model=request.target_id)
             raise DownstreamError(
                 "downstream_payload_invalid",
                 "Text generation options are invalid or unsupported.",
@@ -604,6 +608,7 @@ class ProviderResponsesDownstream:
                 requested_effort = None
             if requested_effort is not None:
                 if requested_effort not in {"low", "medium", "high"}:
+                    log_rejected_fields(["reasoning_effort"], model=request.target_id)
                     raise DownstreamError(
                         "reasoning_effort_invalid",
                         "The requested reasoning effort is invalid.",
@@ -632,12 +637,16 @@ class ProviderResponsesDownstream:
                 for item in request.payload["input"]
             )
         ):
+            log_rejected_fields(
+                _TOOL_FIELDS & set(request.payload) or ["input"], model=request.target_id
+            )
             raise DownstreamError(
                 "downstream_options_unsupported",
                 "This backend cannot preserve tool or stream options.", http_status=400,
             )
         prompt = _text_from_responses_payload(request.payload)
         if not prompt:
+            log_rejected_fields(["input"], model=request.target_id)
             raise DownstreamError(
                 "downstream_payload_invalid",
                 "Downstream request did not contain text input.",
@@ -646,6 +655,9 @@ class ProviderResponsesDownstream:
         assert backend is not None
         if options.specified:
             if not isinstance(backend, _OptionsBackend):
+                log_rejected_fields(
+                    _OPTION_FIELDS & set(request.payload), model=request.target_id
+                )
                 raise DownstreamError(
                     "downstream_options_unsupported",
                     "This backend cannot preserve generation options.",
@@ -713,10 +725,13 @@ class ProviderResponsesDownstream:
                 input_value=request.payload.get("input"), options=options, stream=streaming,
             )
         except ChatNormalizationError as error:
+            log_rejected_fields(["input"], model=request.target_id)
             raise DownstreamError(
                 "downstream_payload_invalid", "Text conversation is invalid.", http_status=400,
             ) from error
         except ProviderChatError as error:
+            if error.code == "unsupported_options":
+                log_rejected_fields(["store"], model=request.target_id)
             status = {"timeout": 504, "rate_limit": 429, "unsupported_options": 400}.get(
                 error.code, 502,
             )

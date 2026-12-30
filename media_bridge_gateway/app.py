@@ -68,6 +68,7 @@ from media_bridge_gateway.events import (
     NullGatewayEventSink,
     emit_safely,
     latency_bucket,
+    log_rejected_fields,
     size_bucket,
 )
 from media_bridge_gateway.provider_accounting import (
@@ -135,6 +136,7 @@ def _resolve_public_request(
         raise LookupError("model_not_found")
     effort = resolved.get("reasoning_effort")
     if effort is not None and effort not in {"low", "medium", "high"}:
+        log_rejected_fields(["reasoning_effort"], model=str(resolved["model"]))
         raise ValueError("reasoning_effort must be low, medium, or high")
     return resolved
 

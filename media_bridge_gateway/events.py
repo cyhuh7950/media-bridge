@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal, Protocol
 
 from media_bridge_control.audit import OperationalEventWriter
+from media_bridge_gateway.provider_accounting import current_provider_request
 
 _SAFE_CODE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 _MODEL_ID = re.compile(r"^[a-z0-9][a-z0-9./:_-]{0,127}$")
 _TENANT_ID = re.compile(r"^client-[A-Za-z0-9_-]{1,32}$")
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
+_FIELD_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}(?:\.[a-z][a-z0-9_]{0,39})?")
+_MAX_LOGGED_FIELDS = 20
 LatencyBucket = Literal["lt_100ms", "lt_500ms", "lt_1s", "lt_5s", "gte_5s"]
 SizeBucket = Literal["lt_2kb", "lt_64kb", "lt_1mb", "gte_1mb"]
 
@@ -101,6 +105,22 @@ class PersistentGatewayEventSink:
             trace_digest=event.trace_digest,
             created_at=datetime.now(UTC),
         )
+
+
+def log_rejected_fields(fields: Iterable[str], *, model: str) -> None:
+    """Name the fields a request was refused for. Values and the body are never logged."""
+
+    # The caller chooses the names of unknown fields, so only plain ones are repeated.
+    names = {name if _FIELD_NAME.fullmatch(name) else "other" for name in fields}
+    if not names:
+        return
+    context = current_provider_request.get()
+    logging.getLogger(__name__).warning(
+        "gateway_rejected_fields request_id=%r model=%s fields=%s",
+        context.request_id if context is not None else None,
+        model,
+        ",".join(sorted(names)[:_MAX_LOGGED_FIELDS]),
+    )
 
 
 def latency_bucket(elapsed_seconds: float) -> LatencyBucket:
