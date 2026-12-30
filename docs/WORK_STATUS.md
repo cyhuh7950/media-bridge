@@ -1306,7 +1306,7 @@ PMO-REVIEW MB-V2-PARALLEL-1 plan {"basis": "5095a06a38bc69e981e605f792bf0cc25235
 - 서버 이미지: Media Bridge 이미지는 29개에서 3개로 줄었다. 남긴 것은 운영 중인 2개와 복귀용 Data cc236b8이다. 일부는 이번 삭제 명령 전에 이미 없었고 지운 주체는 확인하지 못했다. 디스크 사용률은 80%에서 68%가 됐으며 다른 프로젝트의 정리도 섞인 값이다.
 - 서버 파일: 쓰지 않는 이전 설정(폴더 19개와 파일 3개)은 backups/old-deploy-configs-20261225.tar.gz로 묶어 대조한 뒤 원본을 지웠다. 운영 설정, 복귀용 accounted-parallel-cc236b8, 회계 키가 연결된 u12-candidate-3b00750, secrets, DB 백업 3개는 남겼다.
 - 복귀: 바로 되돌릴 수 있는 것은 Data cc236b8이다. 그보다 이전 버전과 이전 Control은 이미지가 없으므로 해당 커밋에서 다시 빌드하고 위 압축 파일의 설정을 풀어 써야 한다. 이전 항목에 적힌 복귀 명령은 그대로 실행할 수 없다.
-- 남긴 것(신산님 결정 필요): 보관된 변경 stash preserve-before-main-fast-forward-2026-09-24(파일 내용은 모두 커밋 이력에 있음), 서버의 /tmp/mb-login-response(34 bytes, 내용은 열지 않음). .serena는 도구 설정이라 남겼다.
+- 삭제 완료(2026-12-25, 신산님 승인): 보관된 변경 stash preserve-before-main-fast-forward-2026-09-24(파일 내용은 모두 커밋 이력에 있음)와 서버의 /tmp/mb-login-response(34 bytes, 내용은 열지 않음)를 삭제하고 없어진 것을 확인했다. .serena는 도구 설정이라 남겼다. 이 줄은 2026-12-30에 "남긴 것"에서 고쳤으므로 이후 항목에 적힌 추가 전 크기와 SHA256은 지금 파일과 맞지 않는다.
 - 검증 근거: 추가 직전 WORK_STATUS 256863 bytes, SHA256 CC1B2C58AD48E8D9A0663FE0DD5CD9294957B734B9894D9CB64AFD0A3D921456.
 
 
