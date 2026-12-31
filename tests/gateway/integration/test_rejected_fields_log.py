@@ -67,9 +67,10 @@ def ask(
 @pytest.mark.parametrize(
     ("body", "fields"),
     [
-        ({"temperature": 0.5}, "temperature"),
-        ({"top_p": 1, "metadata": {"a": PRIVATE}, "include": [PRIVATE]}, "include,metadata,top_p"),
-        ({"reasoning": {"effort": "low", "summary": PRIVATE}}, "reasoning"),
+        ({"temperature": PRIVATE}, "temperature"),
+        ({"top_p": 1, "metadata": {"a": PRIVATE}}, "metadata,top_p"),
+        ({"include": [PRIVATE]}, "include"),
+        ({"reasoning": {"effort": "low", "summary": PRIVATE}}, "reasoning.summary"),
         ({"instructions": [PRIVATE]}, "instructions"),
         ({"max_output_tokens": 0}, "max_output_tokens"),
         ({"text": {"verbosity": PRIVATE}}, "text.verbosity"),
@@ -108,9 +109,9 @@ def test_names_chosen_by_the_caller_cannot_carry_text_or_fill_the_log(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     body: dict[str, Any] = {PRIVATE: 1, "line\nbreak": 1, "x" * 41: 1, "Bearer abc": 1}
-    response, lines = ask(tmp_path, monkeypatch, caplog, {**body, "temperature": 1})
+    response, lines = ask(tmp_path, monkeypatch, caplog, {**body, "top_p": 1})
     assert response.status_code == 400
-    assert lines[0].endswith(" fields=other,temperature")
+    assert lines[0].endswith(" fields=other,top_p")
 
     caplog.clear()
     second = tmp_path / "second"

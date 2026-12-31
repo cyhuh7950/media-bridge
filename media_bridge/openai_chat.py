@@ -59,6 +59,9 @@ class TextGenerationOptions:
     tool_choice: str | dict[str, Any] | None = None
     parallel_tool_calls: bool | None = None
     include_usage: bool | None = None
+    temperature: float | None = None
+    # Applied through the Provider configuration, so it is not part of `specified`.
+    reasoning_effort: str | None = None
 
     def __post_init__(self) -> None:
         if self.instructions is not None and not isinstance(self.instructions, str):
@@ -71,6 +74,10 @@ class TextGenerationOptions:
             object.__setattr__(self, "output_format", _json_format(self.output_format))
         if self.store is not None and self.store is not False:
             raise _error("Only store=false is supported.")
+        if self.temperature is not None and (
+            type(self.temperature) not in {int, float} or not 0 <= self.temperature <= 2
+        ):
+            raise _error("Temperature must be a number from 0 to 2.", "temperature")
 
     @property
     def specified(self) -> bool:
@@ -85,8 +92,33 @@ class TextGenerationOptions:
                 self.tool_choice,
                 self.parallel_tool_calls,
                 self.include_usage,
+                self.temperature,
             )
         )
+
+
+def _reasoning_effort(payload: dict[str, Any]) -> str | None:
+    """Read `reasoning.effort`; a requested summary is accepted but never returned."""
+
+    reasoning = payload.get("reasoning")
+    if reasoning is None:
+        return None
+    if not isinstance(reasoning, dict):
+        raise _error("Reasoning options are malformed.", "reasoning")
+    extra = set(reasoning) - {"effort", "summary"}
+    if extra:
+        raise _error(
+            "Reasoning options are unsupported.", *(f"reasoning.{name}" for name in extra)
+        )
+    if reasoning.get("summary") not in (None, "auto", "concise", "detailed"):
+        raise _error("Reasoning summary is unsupported.", "reasoning.summary")
+    effort = reasoning.get("effort")
+    if effort not in (None, "low", "medium", "high"):
+        raise _error("Reasoning effort is unsupported.", "reasoning.effort")
+    other = payload.get("reasoning_effort")
+    if effort is not None and other is not None and effort != other:
+        raise _error("Reasoning efforts conflict.", "reasoning.effort", "reasoning_effort")
+    return cast(str | None, effort)
 
 
 def responses_generation_options(payload: dict[str, Any]) -> TextGenerationOptions:
@@ -103,9 +135,20 @@ def responses_generation_options(payload: dict[str, Any]) -> TextGenerationOptio
         "tool_choice",
         "parallel_tool_calls",
         "stream_options",
+        "temperature",
+        "reasoning",
+        "include",
     }
     if unsupported:
         raise _error("Text Provider request contains unsupported fields.", *unsupported)
+    effort = _reasoning_effort(payload)
+    # Reasoning items are never returned, so there is no encrypted content to include.
+    include = payload.get("include")
+    if include is not None and (
+        not isinstance(include, list)
+        or any(item != "reasoning.encrypted_content" for item in include)
+    ):
+        raise _error("Include is unsupported.", "include")
     instructions = payload.get("instructions")
     if "instructions" in payload and not isinstance(instructions, str):
         raise _error("Instructions must be text.", "instructions")
@@ -192,6 +235,7 @@ def responses_generation_options(payload: dict[str, Any]) -> TextGenerationOptio
     return TextGenerationOptions(
         instructions, output_format, cap, payload.get("store"),
         tools, choice, parallel, include_usage,
+        payload.get("temperature"), effort,
     )
 
 

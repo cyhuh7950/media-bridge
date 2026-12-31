@@ -601,6 +601,8 @@ class ProviderResponsesDownstream:
             provider = self._provider_for_target(request.target_id)
             requested_effort = request.payload.get("reasoning_effort")
             if requested_effort is None:
+                requested_effort = options.reasoning_effort
+            if requested_effort is None:
                 defaults = self._snapshot.get("defaults")
                 if isinstance(defaults, Mapping):
                     requested_effort = defaults.get("reasoning_effort")
@@ -625,6 +627,15 @@ class ProviderResponsesDownstream:
                     "The configured Provider cannot serve this model.",
                 ) from error
             output_model = request.target_id
+        if options.temperature is not None and not getattr(
+            backend, "supports_temperature", False
+        ):
+            log_rejected_fields(["temperature"], model=request.target_id)
+            raise DownstreamError(
+                "downstream_options_unsupported",
+                "This backend cannot preserve generation options.",
+                http_status=400,
+            )
         if isinstance(backend, _ChatBackend) and backend.supports_chat:
             return await self._invoke_chat(backend, request, options, output_model)
         if any(value is not None for value in (
