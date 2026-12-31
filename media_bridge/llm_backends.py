@@ -67,6 +67,15 @@ class _ProviderTextBackend:
     def model_read_timeout(self) -> int | None:
         return self._read_timeout_seconds
 
+    @property
+    def supports_temperature(self) -> bool:
+        # Only models whose Provider documents the 0 to 2 range are listed.
+        return (
+            self.supports_chat
+            and self._catalog_id == "upstage-solar"
+            and self._model in {"solar-pro4", "solar-pro-4"}
+        )
+
     async def generate_chat(
         self, *, input_value: object, options: TextGenerationOptions, stream: bool,
     ) -> httpx.Response:
@@ -78,6 +87,8 @@ class _ProviderTextBackend:
                 or self._model not in {"solar-pro3", "solar-pro4", "solar-pro-4"}
             )
         ):
+            raise ProviderChatError("unsupported_options")
+        if options.temperature is not None and not self.supports_temperature:
             raise ProviderChatError("unsupported_options")
         messages = responses_input_to_chat(input_value)
         messages.insert(0, {"role": "system", "content": (
@@ -105,6 +116,8 @@ class _ProviderTextBackend:
             value = getattr(options, field)
             if value is not None:
                 payload[field] = value
+        if options.temperature is not None:
+            payload["temperature"] = options.temperature
         if stream:
             payload["stream"] = True
             payload["stream_options"] = {"include_usage": True}
@@ -174,6 +187,7 @@ class _ProviderTextBackend:
             return AnalysisResult(BackendStatus.FAILURE, error_code="unsupported_options")
         if any(value is not None for value in (
             options.tools, options.tool_choice, options.parallel_tool_calls, options.include_usage,
+            options.temperature,
         )):
             return AnalysisResult(BackendStatus.FAILURE, error_code="unsupported_options")
         return await self._analyze(context=context, user_request=user_request, options=options)
