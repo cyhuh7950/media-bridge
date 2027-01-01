@@ -13,10 +13,21 @@ import httpx
 from media_bridge_gateway.contracts import DownstreamError
 
 _MAX_BYTES = 8 * 1024 * 1024
+OUTPUT_LIMIT_CODE = "downstream_output_limit"
 
 
 def _invalid() -> DownstreamError:
     return DownstreamError("downstream_invalid_response", "Provider response is invalid.")
+
+
+def _output_limit() -> DownstreamError:
+    """The model stopped at its output limit, usually while reasoning, with no answer.
+
+    An incomplete response would read as an empty answer, so callers get an error instead.
+    """
+    return DownstreamError(
+        OUTPUT_LIMIT_CODE, "Model used its whole output limit before answering."
+    )
 
 
 def response_usage(value: object) -> dict[str, Any] | None:
@@ -98,6 +109,8 @@ def translate_chat_response(
         # calls determine the client action, while length remains incomplete.
         if not isinstance(calls, list):
             raise _invalid()
+        if reason == "length" and not text and not calls:
+            raise _output_limit()
         output = []
         if isinstance(text, str):
             output.append({"type": "message", "role": "assistant", "content": [
@@ -272,7 +285,7 @@ async def chat_provider_stream(
             yield event("response.output_item.done", output_index=output_index, item=item)
         assert reason is not None
         if not output:
-            raise _invalid()
+            raise _output_limit() if reason == "length" else _invalid()
         yield event(
             "response.incomplete" if reason == "length" else "response.completed",
             response=response_body(response_id, model, output, usage, reason),

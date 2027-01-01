@@ -21,6 +21,7 @@ from media_bridge.backends import AnthropicVisionBackend, UpstageOcrBackend
 from media_bridge_control.db import Database
 from media_bridge_gateway.app import build_gateway_app
 from media_bridge_gateway.provider_accounting import (
+    AttemptReservation,
     ProviderAttemptWriter,
     RecordedOcrBackend,
     RecordedVisionBackend,
@@ -73,9 +74,31 @@ class Providers:
         return httpx.Response(200, json={"text": "ERROR 104", "usage": {"pages": 1}})
 
 
+class WatchedWriter(ProviderAttemptWriter):
+    """Keeps how each reservation ended: the product turns its errors into a plain failure."""
+
+    def __init__(self, database: Database) -> None:  # noqa: F811
+        super().__init__(database)
+        self.reservations: list[list[str]] = []
+
+    def start(self, *args: Any, **kwargs: Any) -> AttemptReservation:
+        ending = ["waiting"]
+        self.reservations.append(ending)
+        try:
+            reserved = super().start(*args, **kwargs)
+        except Exception as error:
+            ending[0] = repr(error)
+            raise
+        ending[0] = "reserved"
+        return reserved
+
+
 class Gateway:
-    def __init__(self, port: int, downstream: Any, media: Path) -> None:
+    def __init__(
+        self, port: int, downstream: Any, media: Path, writer: WatchedWriter
+    ) -> None:
         self.port, self.downstream, self._media = port, downstream, media
+        self.writer = writer
 
     def files(self) -> list[Path]:
         return list(self._media.glob("media-bridge-*"))
@@ -94,7 +117,7 @@ def live_gateway(
     media.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(media))
     http = httpx.AsyncClient(transport=httpx.MockTransport(providers))
-    writer = ProviderAttemptWriter(database)
+    writer = WatchedWriter(database)
     common: dict[str, Any] = {
         "api_key_env": None, "credential_loader": lambda: "synthetic", "client": http,
     }
@@ -123,7 +146,7 @@ def live_gateway(
     thread.start()
     try:
         wait_for(lambda: server.started)
-        yield Gateway(server.servers[0].sockets[0].getsockname()[1], downstream, media)
+        yield Gateway(server.servers[0].sockets[0].getsockname()[1], downstream, media, writer)
     finally:
         providers.release.set()
         server.should_exit = True
@@ -131,10 +154,14 @@ def live_gateway(
         asyncio.run(http.aclose())
 
 
-def wait_for(condition: Callable[[], bool], seconds: float = 10) -> None:
+def wait_for(
+    condition: Callable[[], bool],
+    seconds: float = 10,
+    state: Callable[[], object] = lambda: "",
+) -> None:
     deadline = time.monotonic() + seconds
     while not condition():
-        assert time.monotonic() < deadline, "condition was not met in time"
+        assert time.monotonic() < deadline, f"condition was not met in time {state()}"
         time.sleep(0.01)
 
 
@@ -198,7 +225,10 @@ def test_caller_leaving_stops_unsent_calls_and_settles_sent_ones(
     with live_gateway(database, tmp_path, monkeypatch, providers) as gateway:
         connection = send_and_keep_open(gateway.port, route)
         sent = 4 if stage == "ocr.test" else 8
-        wait_for(lambda: len(providers.calls) == sent)
+        wait_for(
+            lambda: len(providers.calls) == sent,
+            state=lambda: (providers.calls, gateway.writer.reservations),
+        )
         assert gateway.files()
         connection.close()
         time.sleep(0.3)

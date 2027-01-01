@@ -61,6 +61,7 @@ from media_bridge.preparation_v2 import V2Preparer
 from media_bridge.service import MediaBridgeService
 from media_bridge_gateway.accounted_v2 import AccountedV2Service
 from media_bridge_gateway.auth import CredentialAuthenticationError
+from media_bridge_gateway.chat_provider import OUTPUT_LIMIT_CODE
 from media_bridge_gateway.contracts import DataPlaneSubject, DownstreamError
 from media_bridge_gateway.events import (
     GatewayEvent,
@@ -69,6 +70,7 @@ from media_bridge_gateway.events import (
     emit_safely,
     latency_bucket,
     log_rejected_fields,
+    log_stream_failure,
     size_bucket,
 )
 from media_bridge_gateway.provider_accounting import (
@@ -738,6 +740,7 @@ def build_gateway_app(
                             yield chunk
                     except DownstreamError as stream_error:
                         current_event_status.set(stream_error.code)
+                        log_stream_failure(stream_error.code, model=current_event_model.get())
                         event = json.dumps(
                             {
                                 "type": "media_bridge.error",
@@ -835,7 +838,11 @@ def build_gateway_app(
                     except (DownstreamError, ValueError) as error:
                         code = error.code if isinstance(error, DownstreamError) else "stream_failed"
                         current_event_status.set(code)
-                        body = {"error": {"code": code, "message": "Model stream failed."}}
+                        log_stream_failure(code, model=current_event_model.get())
+                        message = (
+                            str(error) if code == OUTPUT_LIMIT_CODE else "Model stream failed."
+                        )
+                        body = {"error": {"code": code, "message": message}}
                         yield f"data: {json.dumps(body, separators=(',', ':'))}\n\n".encode()
 
                 return StreamingResponse(

@@ -123,6 +123,18 @@ def log_rejected_fields(fields: Iterable[str], *, model: str) -> None:
     )
 
 
+def log_stream_failure(code: str, *, model: str | None) -> None:
+    """Record a failure after streaming began, when the request event can no longer see it."""
+
+    context = current_provider_request.get()
+    logging.getLogger(__name__).warning(
+        "gateway_stream_failure request_id=%r model=%s error=%s",
+        context.request_id if context is not None else None,
+        model,
+        code,
+    )
+
+
 def latency_bucket(elapsed_seconds: float) -> LatencyBucket:
     if elapsed_seconds < 0.1:
         return "lt_100ms"
