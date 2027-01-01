@@ -887,6 +887,7 @@ def build_gateway_app(
                     request_model=model,
                 )
             except ValueError:
+                current_event_status.set("invalid_downstream_response")
                 return _error(
                     "invalid_downstream_response",
                     "Responses gateway returned an invalid response.",

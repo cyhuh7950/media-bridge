@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
+import queue
 import re
+import threading
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
-from media_bridge_control.audit import OperationalEventWriter
 from media_bridge_gateway.provider_accounting import current_provider_request
 
 _SAFE_CODE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
@@ -83,10 +85,59 @@ class FailureLoggingEventSink:
         )
 
 
+class EventWriter(Protocol):
+    def write(self, *args: Any, **event: Any) -> None: ...
+
+
+class BackgroundEventWriter:
+    """Write events one by one on a thread of their own, so no request waits for the database.
+
+    Events beyond ``max_pending`` are dropped and named in the log.
+    """
+
+    def __init__(self, writer: EventWriter, *, max_pending: int = 1000) -> None:
+        self._writer = writer
+        self._pending: queue.Queue[dict[str, Any] | None] = queue.Queue(maxsize=max_pending)
+        # A daemon, because a stalled database must not keep the process from ending.
+        self._thread = threading.Thread(target=self._run, name="gateway-events", daemon=True)
+        self._thread.start()
+
+    def write(self, **event: Any) -> None:
+        try:
+            self._pending.put_nowait(event)
+        except queue.Full:
+            logging.getLogger(__name__).warning(
+                "gateway_operational_event_dropped request_id=%r", event.get("request_id")
+            )
+
+    def close(self, *, timeout: float = 5) -> None:
+        """Write what is waiting, but give up after ``timeout`` seconds."""
+
+        deadline = time.monotonic() + timeout
+        try:
+            self._pending.put(None, timeout=timeout)
+        except queue.Full:
+            pass
+        else:
+            self._thread.join(max(0.0, deadline - time.monotonic()))
+        if self._thread.is_alive():
+            logging.getLogger(__name__).warning("gateway_operational_events_unwritten")
+
+    def _run(self) -> None:
+        while (event := self._pending.get()) is not None:
+            try:
+                self._writer.write(**event)
+            except Exception as error:
+                logging.getLogger(__name__).warning(
+                    "gateway_operational_event_write_failed request_id=%r error=%s",
+                    event.get("request_id"), type(error).__name__,
+                )
+
+
 class PersistentGatewayEventSink:
     """Persist safe operational metadata through the existing control-plane writer."""
 
-    def __init__(self, writer: OperationalEventWriter) -> None:
+    def __init__(self, writer: EventWriter) -> None:
         self._writer = writer
         self._failure_log = FailureLoggingEventSink()
 
@@ -169,6 +220,8 @@ def emit_safely(sink: GatewayEventSink, event: GatewayEvent) -> bool:
 
 
 __all__ = [
+    "BackgroundEventWriter",
+    "EventWriter",
     "GatewayEvent",
     "GatewayEventSink",
     "NullGatewayEventSink",

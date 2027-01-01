@@ -46,7 +46,7 @@ from media_bridge_gateway.accounted_v2 import AccountedV2Service
 from media_bridge_gateway.app import build_gateway_app
 from media_bridge_gateway.contracts import ResponsesDownstream
 from media_bridge_gateway.downstream import ProviderResponsesDownstream
-from media_bridge_gateway.events import PersistentGatewayEventSink
+from media_bridge_gateway.events import BackgroundEventWriter, PersistentGatewayEventSink
 from media_bridge_gateway.provider_accounting import (
     ProviderAttemptWriter,
     RecordedOcrBackend,
@@ -139,6 +139,7 @@ class GatewayProcess:
     downstream: ResponsesDownstream
     http_client: httpx.AsyncClient
     database: Database
+    event_writer: BackgroundEventWriter
 
     async def close(self) -> None:
         try:
@@ -146,10 +147,14 @@ class GatewayProcess:
             self.asset_store.clear()
         finally:
             try:
+                # First, because a connection left from the server's loop can fail to close.
+                self.event_writer.close()
                 await self.downstream.close()
             finally:
-                await self.http_client.aclose()
-                self.database.close()
+                try:
+                    await self.http_client.aclose()
+                finally:
+                    self.database.close()
 
 
 async def _close_partial_http_resources(
@@ -205,6 +210,7 @@ def build_gateway_process_from_environment() -> GatewayProcess:
     downstream: ResponsesDownstream | None = None
     runtime: VerifiedSnapshotRuntime | None = None
     database: Database | None = None
+    event_writer: BackgroundEventWriter | None = None
     try:
         model_timeout = _integer(
             "MEDIA_BRIDGE_MODEL_READ_TIMEOUT_SECONDS", 30, minimum=1, maximum=300
@@ -398,9 +404,10 @@ def build_gateway_process_from_environment() -> GatewayProcess:
                 vision_provider=str(vision_provider.id) if vision_provider else None,
                 vision_model=vision_provider.model_id if vision_provider else None,
             )
+        event_writer = BackgroundEventWriter(OperationalEventWriter(db))
         app = build_gateway_app(
             runtime=runtime,
-            event_sink=PersistentGatewayEventSink(OperationalEventWriter(db)),
+            event_sink=PersistentGatewayEventSink(event_writer),
             accounting=accounting,
             v2_settings=v2_settings,
             v2_allowed_hosts=tuple(
@@ -441,6 +448,7 @@ def build_gateway_process_from_environment() -> GatewayProcess:
             downstream=downstream,
             http_client=client,
             database=database,
+            event_writer=event_writer,
         )
     except BaseException:
         _cleanup_partial_build(
@@ -449,6 +457,8 @@ def build_gateway_process_from_environment() -> GatewayProcess:
             runtime=runtime,
             asset_store=asset_store,
         )
+        if event_writer is not None:
+            event_writer.close()
         if database is not None:
             database.close()
         raise

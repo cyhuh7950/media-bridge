@@ -15,7 +15,8 @@ def postgres_url() -> str:
     value = os.environ.get(
         "MEDIA_BRIDGE_TEST_DATABASE_URL",
         "postgresql+psycopg://media_bridge_test:media_bridge_test_only@127.0.0.1:55432/"
-        "media_bridge_test",
+        # A busy development machine can take longer than the product's 5 seconds.
+        "media_bridge_test?connect_timeout=30",
     )
     parsed = urlparse(value.replace("postgresql+psycopg", "postgresql", 1))
     if parsed.hostname not in {"127.0.0.1", "localhost"}:

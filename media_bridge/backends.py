@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import logging
 import os
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -165,6 +166,26 @@ def _load_backend_secret(
     if value_env is None:
         raise SecretConfigurationError("provider credential is not configured")
     return load_secret(value_env, file_env)
+
+
+# The key comes from the database, so this also covers reconnecting to one that vanished.
+CREDENTIAL_WAIT_SECONDS = 15.0
+
+
+async def read_credential(loader: Callable[[], str]) -> str:
+    """Read a key without holding up other requests, and not for ever."""
+
+    try:
+        async with asyncio.timeout(CREDENTIAL_WAIT_SECONDS):
+            return await asyncio.to_thread(loader)
+    except (SecretConfigurationError, ValueError):
+        raise
+    except Exception as error:
+        # A failure here is known to come before sending, so accounting can release its hold.
+        logging.getLogger(__name__).warning(
+            "provider_credential_unavailable error=%s", type(error).__name__
+        )
+        raise SecretConfigurationError("provider credential is unavailable") from error
 
 
 def _validate_endpoint(endpoint: str) -> None:
@@ -328,10 +349,10 @@ class UpstageOcrBackend:
         filename: str | None,
     ) -> OcrResult:
         try:
-            secret = _load_backend_secret(
-                self._credential_loader,
-                self._api_key_env,
-                self._api_key_file_env,
+            secret = await read_credential(
+                lambda: _load_backend_secret(
+                    self._credential_loader, self._api_key_env, self._api_key_file_env
+                )
             )
         except (SecretConfigurationError, ValueError):
             return OcrResult(BackendStatus.FAILURE, error_code="configuration")
@@ -441,10 +462,10 @@ class OpenAICompatibleVisionBackend:
         if mime_type not in {"image/png", "image/jpeg", "image/webp"}:
             return VisionResult(BackendStatus.FAILURE, error_code="unsupported_media")
         try:
-            secret = _load_backend_secret(
-                self._credential_loader,
-                self._api_key_env,
-                self._api_key_file_env,
+            secret = await read_credential(
+                lambda: _load_backend_secret(
+                    self._credential_loader, self._api_key_env, self._api_key_file_env
+                )
             )
         except (SecretConfigurationError, ValueError):
             return VisionResult(BackendStatus.FAILURE, error_code="configuration")
@@ -610,10 +631,10 @@ class SolarAnalysisBackend:
 
     async def analyze(self, *, context: str, user_request: str) -> AnalysisResult:
         try:
-            secret = _load_backend_secret(
-                self._credential_loader,
-                self._api_key_env,
-                self._api_key_file_env,
+            secret = await read_credential(
+                lambda: _load_backend_secret(
+                    self._credential_loader, self._api_key_env, self._api_key_file_env
+                )
             )
         except (SecretConfigurationError, ValueError):
             return AnalysisResult(BackendStatus.FAILURE, error_code="configuration")
