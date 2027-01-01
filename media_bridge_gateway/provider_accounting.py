@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import hashlib
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -419,6 +420,17 @@ class ProviderAttemptWriter:
             return allocation.state if allocation is not None and enforced else None
 
 
+def _log_accounting_failure(
+    context: ProviderRequestContext, stage: str, step: str, error: Exception
+) -> None:
+    """Name the kind of failure only: a database message can repeat stored values."""
+
+    logging.getLogger(__name__).warning(
+        "provider_accounting_failed request_id=%r stage=%s step=%s error=%s",
+        context.request_id, stage, step, type(error).__name__,
+    )
+
+
 class RecordedOcrBackend:
     def __init__(
         self, backend: OcrBackend, writer: ProviderAttemptWriter, provider_id: str
@@ -436,12 +448,14 @@ class RecordedOcrBackend:
                 self._writer.start, context, "OCR", self._provider_id, "document-parse", data,
                 position=current_media_position.get(),
             )
-        except Exception:
+        except Exception as error:
+            _log_accounting_failure(context, "OCR", "start", error)
             return OcrResult(BackendStatus.FAILURE, error_code="accounting_unavailable")
         result = await self._backend.extract(data=data, mime_type=mime_type, filename=filename)
         try:
             state = await asyncio.to_thread(self._writer.finish, attempt.attempt_id, result)
-        except Exception:
+        except Exception as error:
+            _log_accounting_failure(context, "OCR", "finish", error)
             return OcrResult(BackendStatus.FAILURE, error_code="accounting_unavailable")
         if state in {"HOLD", "OVER_CAP"}:
             return OcrResult(BackendStatus.FAILURE, error_code="accounting_unsettled")
@@ -466,7 +480,8 @@ class RecordedVisionBackend:
                 self._writer.start, context, "VISION", self._provider_id, self._model_id, data,
                 position=current_media_position.get(),
             )
-        except Exception:
+        except Exception as error:
+            _log_accounting_failure(context, "VISION", "start", error)
             return VisionResult(BackendStatus.FAILURE, error_code="accounting_unavailable")
         limit_token = vision_output_limit.set(attempt.max_output_tokens)
         try:
@@ -475,7 +490,8 @@ class RecordedVisionBackend:
             vision_output_limit.reset(limit_token)
         try:
             state = await asyncio.to_thread(self._writer.finish, attempt.attempt_id, result)
-        except Exception:
+        except Exception as error:
+            _log_accounting_failure(context, "VISION", "finish", error)
             return VisionResult(BackendStatus.FAILURE, error_code="accounting_unavailable")
         if state in {"HOLD", "OVER_CAP"}:
             return VisionResult(BackendStatus.FAILURE, error_code="accounting_unsettled")

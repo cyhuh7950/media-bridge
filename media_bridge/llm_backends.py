@@ -19,6 +19,7 @@ from media_bridge.backends import (
     _failure_code,
     anthropic_text,
     post_model,
+    read_credential,
 )
 from media_bridge.openai_chat import TextGenerationOptions, responses_input_to_chat
 from media_bridge.reasoning import (
@@ -123,7 +124,7 @@ class _ProviderTextBackend:
             payload["stream_options"] = {"include_usage": True}
         try:
             payload.update(reasoning_payload_fields(self._capability, self._effort))
-            secret = self._credential_loader().strip()
+            secret = (await read_credential(self._credential_loader)).strip()
             if not secret:
                 raise SecretConfigurationError("provider credential is empty")
         except (SecretConfigurationError, ValueError) as error:
@@ -200,7 +201,7 @@ class _ProviderTextBackend:
         options: TextGenerationOptions | None,
     ) -> AnalysisResult:
         try:
-            secret = self._credential_loader().strip()
+            secret = (await read_credential(self._credential_loader)).strip()
             if not secret:
                 raise SecretConfigurationError("provider credential is empty")
         except (SecretConfigurationError, ValueError):
