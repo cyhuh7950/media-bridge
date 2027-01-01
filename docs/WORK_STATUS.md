@@ -1393,3 +1393,16 @@ PMO-REVIEW MB-V2-PARALLEL-1 plan {"basis": "5095a06a38bc69e981e605f792bf0cc25235
 - 서버에 남은 것: 이미지 `0.1.0-sinsan-3ee5761`, `/tmp/mb-build-3ee5761`, `/tmp/mb-build-3ee5761.before`, `/tmp/mb-measure-3ee5761`. 임시 컨테이너는 없어졌다. 삭제는 승인받지 않았다.
 - 다음 조치(각각 승인 필요): 호출 프로그램에서 추론을 끄거나, 추론이 필요하면 출력 한도와 제한 시간을 함께 늘린다(Bridge 밖). 그 뒤 운영 재배포. main을 그대로 배포하지 않는다는 운영 주의는 유지한다.
 - 추가 전 WORK_STATUS 272539 bytes, SHA256 0e57496f422b57118d775f6acb73f2b286cf7c387ec270c80ae5211d7f92d953.
+
+### 2027-01-02 — Solar 호출 프로그램 확인과 재배포 연기
+
+- **결정:** 신산님이 2027-01-02 00:09(한국 시간)에 앞서 승인한 Data 재배포를 거두고 미뤘다. 운영 Data는 `ca71a5a` 그대로이고 교체를 시작하지 않았다. 다온 세션이 전한 일정은 2027-01-11 PASU 반영과 함께 다시 정하는 것이다. PASU 설정이 바뀌어도 새 승인 없이 교체하지 않는다. main을 그대로 배포하지 않는다는 운영 주의도 유지한다.
+- 담당 Claude. 호출 프로그램: OmniRoute 기록(2026-12-29 이후)의 요청 모양을 두 프로그램의 코드와 대조했다. Solar 요청은 Alpha Lab 487건, PASU 134건, 미확인 1건이다. 그중 현재 Bridge 주소로 온 요청은 PASU 41건, Alpha Lab 39건, 미확인 1건이다. `f6db37c` 배포 때 답을 받지 못한 4건은 모두 PASU 요청이다. 앞 항목들의 "`pasu`로 추정"은 이 확인으로 대신한다.
+- 운영 설정(읽기만 함): PASU는 `OMNIROUTE_REASONING_EFFORT=medium`, 출력 한도 2,048토큰, 제한 시간 25초다. Alpha Lab은 `medium`, 출력 한도 없음, 제한 시간 120초다.
+- 추론을 끄는 방법: PASU는 위 설정을 빈 값으로 바꾸면 된다. OmniRoute가 고르는 모든 모델에 적용되고 감성 분석의 출력 한도가 512토큰으로 줄어든다. Alpha Lab은 `low`, `medium`, `high`만 받으므로 코드를 고쳐야 한다.
+- PASU 상태: 다온 세션이 전한 PASU 세션 보고로는 12월 31일 감성 분석 324건 중 320건이 성공해 `medium`을 유지한다. 이 숫자는 직접 확인하지 않았다.
+- OmniRoute 동작: 지난 운영 실패(`Provider response is invalid.`) 3건은 모두 다음 모델로 넘어갔다. 2건은 답을 받았고 1건은 25초 제한으로 끊겼다. 새 오류는 형식이 같아 똑같이 넘어갈 것으로 보지만 확인하지 않았다.
+- 현재 영향: Bridge를 거치는 Solar 요청은 `temperature`, `reasoning`, `include` 때문에 계속 400으로 거절되고 OmniRoute가 다른 모델로 넘긴다.
+- 준비해 둔 것: 이미지 `0.1.0-sinsan-3ee5761`과 설정 폴더 `output-limit-3ee5761`. 운영 설정과의 차이는 Data 이미지 버전 한 줄이고, 이미지 안의 코드는 `3ee5761`과 같다. 대조용 `/tmp/mb-hash-ca71a5a`, `/tmp/mb-hash-3ee5761`도 남아 있다. 삭제하지 않는다.
+- 다시 진행할 때: PASU 설정 적용 확인, 새 승인, 교체 전 Data 로그 저장, Data만 교체, 실제 요청 확인 순서로 한다. 출력 한도 오류가 반복되거나 오류가 늘면 `rejected-fields-ca71a5a`로 되돌린다.
+- 추가 전 WORK_STATUS 275550 bytes, SHA256 1ba44bf585eeeb890ed85507e8dc0b1e781a83a06881fba013be78014da2669f.
