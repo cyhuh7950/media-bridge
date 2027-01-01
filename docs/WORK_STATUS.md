@@ -1359,3 +1359,17 @@ PMO-REVIEW MB-V2-PARALLEL-1 plan {"basis": "5095a06a38bc69e981e605f792bf0cc25235
 - 복구: 17:55:29~17:56:41에 `ca71a5a`(`rejected-fields-ca71a5a`)로 무중단 교체했다. 재시작 0건, 다른 서비스 변화 없음. 400은 다시 발생한다. 새 이미지와 설정 폴더 `accept-options-f6db37c`는 서버에 남겼고, 복구 전 Data 로그도 그 폴더에 있다.
 - 다음 조치: 호출 프로그램에서 추론 강도를 `low`로 낮추거나 출력 한도를 2,048보다 늘려야 Solar의 답이 나온다. 호출 프로그램은 `pasu`로 추정하며 확정하지 않았다. 다시 배포하기 전에 Bridge가 출력 한도 소진을 일반 오류와 구분해 알리게 하고, 빈 답 시험을 일반·스트리밍 모두에 추가한다. 수정과 배포는 각각 승인받는다.
 - 추가 전 WORK_STATUS 266225 bytes, SHA256 2b68fb3c5f08c76deaa4109c899a40d20e2530ee7646d047543806b8c3819800.
+
+### 2027-01-01 — 출력 한도 소진을 일반 오류와 구분(미배포)
+
+- 담당 Claude. 운영 Data는 `ca71a5a` 그대로이며 이 수정은 배포하지 않았다. 앞 항목의 운영 주의는 그대로 유효하다.
+- 변경: 모델이 출력 한도를 다 쓰고 답 없이 끝나면 `downstream_output_limit`("Model used its whole output limit before answering.")으로 알린다. `/v1/responses`와 `/v1/chat/completions`의 일반·스트리밍에 모두 적용한다. 일부라도 답이나 도구 호출이 있으면 기존과 같다. 스트리밍 실패는 요청 번호, 모델 이름, 오류 코드만 로그에 남긴다. DB, 주소, 권한은 바꾸지 않았다.
+- 오류로 알리는 이유: 정상 종료(`response.incomplete`)로 답하면 OmniRoute가 빈 답을 정상으로 보고 다른 모델로 넘기지 않는다.
+- 새 시험 24건: 수정 전 14건 실패, 수정 후 모두 통과. 독립 검토(기존 동작, 로그·개인정보, 시험 정확성) 결함 0건. 모의 응답만 썼고 Solar는 호출하지 않았다.
+- 전체 시험 1차(20:58~21:02): 1,120건 통과, 7건 건너뜀, 4건 실패. 2차(21:45~21:48): 1,121건 통과, 7건 건너뜀, 3건 실패.
+- 기존 실패 3건: 1차와 2차 모두 지난번과 이름과 원인이 같다(`media_bridge_control/snapshots.py:193`, Windows에 `os.O_DIRECTORY` 없음). `test_data_plane_uses_last_snapshot_without_control_plane_database`, `test_publish_persists_public_metadata_and_rollback_creates_new_version`, `test_validated_draft_is_required_before_snapshot_publish_and_rollback`.
+- 1차의 새 실패 1건: `test_caller_leaving_stops_unsent_calls_and_settles_sent_ones[ocr.test-/v1/prepare]`. 변환 호출 4건이 10초 안에 모두 나가지 않았다. **원인은 확정하지 못했다.** 이 시험 파일이 도는 동안 이번에 동작을 바꾼 줄은 실행되지 않는다. 부하, 새 DB 직후, 디스크 쓰기, 전체 시험과 같은 시작 조건으로 약 50회 반복했으나 재현되지 않았다. 시험용 DB 연결 하나를 일부러 실패시키거나 멈추면 같은 모양으로 실패하므로 순간적인 DB 연결 문제로 추정하지만, 당시 DB 로그가 없어 확인할 수 없다.
+- 이 실패에 대한 조치: 통과 기준과 대기 시간은 그대로 두고, 다시 실패하면 나간 호출 수와 DB 예약 결과가 실패 문구에 나오도록 시험 파일만 보강했다. 원인을 없앤 것은 아니다. 신산님이 이 1회 실패를 기록으로 남기고 main에 병합하도록 승인했다. 같은 실패가 다시 나오면 보강한 실패 문구를 바탕으로 원인을 찾는다.
+- 남은 한계: 스트리밍 실패는 DB 운영 기록에 여전히 `http_200`으로 남을 것으로 보인다. DB 연결 대기 시간 제한이 없어 연결이 멈추면 최대 130초 기다릴 수 있다. 둘 다 고치지 않았다.
+- 다음 조치(각각 승인 필요): 실제 Solar 호출로 추론 강도와 출력 한도 측정, 운영 재배포.
+- 추가 전 WORK_STATUS 269395 bytes, SHA256 7a63ef82b1bdffde43486602e37ac0094021ed1db7caffce47ad0bb70ee279e6.
