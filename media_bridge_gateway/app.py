@@ -6,6 +6,7 @@ import asyncio
 import contextvars
 import hashlib
 import json
+import re
 import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
@@ -104,6 +105,12 @@ current_event_model: contextvars.ContextVar[str | None] = contextvars.ContextVar
     "media_bridge_gateway_event_model",
     default=None,
 )
+# A streamed body is sent from a task of its own, where setting a context variable is lost
+# to the middleware. Both sides share this list instead.
+current_stream_failures: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar(
+    "media_bridge_gateway_stream_failures",
+    default=None,
+)
 
 
 def _error(code: str, message: str, status_code: int) -> JSONResponse:
@@ -152,9 +159,20 @@ def enforce_v2_provider_boundary(result: InteropV2Result) -> None:
 
 # nginx otherwise holds small pieces until its 16 KiB TLS buffer is full.
 _STREAM_HEADERS = {"X-Accel-Buffering": "no"}
+# Callers may hang up on this event, before the stream itself has wound down.
+_LAST_STREAM_EVENT = re.compile(
+    rb"^(?:event: response\.(?:completed|incomplete)|data: \[DONE\])\r?$", re.MULTILINE
+)
 _STOP_WHEN_CALLER_LEAVES = frozenset(
     {"/v1/chat/completions", "/v1/responses", "/v1/prepare", "/mcp", "/mcp/v2"}
 )
+
+
+def _stream_failed(code: str) -> None:
+    failures = current_stream_failures.get()
+    if failures is not None:
+        failures.append(code)
+    log_stream_failure(code, model=current_event_model.get())
 
 
 @asynccontextmanager
@@ -319,6 +337,8 @@ class DataPlaneAuthMiddleware:
         ))
         event_status_token = current_event_status.set(None)
         event_model_token = current_event_model.set(None)
+        stream_failures: list[str] = []
+        stream_failures_token = current_stream_failures.set(stream_failures)
         request_digest = hashlib.sha256(request_id.encode()).hexdigest()
         accounting_token = current_provider_request.set(ProviderRequestContext(
             tenant_id=subject.tenant_id, request_id=request_id,
@@ -326,14 +346,20 @@ class DataPlaneAuthMiddleware:
             policy_version=generation.version,
         ))
         response_status = 500
+        body_finished = False
 
         async def capture_status(message: Message) -> None:
-            nonlocal response_status
+            nonlocal response_status, body_finished
             if message.get("type") == "http.response.start":
                 status = message.get("status")
                 if isinstance(status, int):
                     response_status = status
             await send(message)
+            if message.get("type") == "http.response.body" and (
+                not message.get("more_body", False)
+                or _LAST_STREAM_EVENT.search(message.get("body", b""))
+            ):
+                body_finished = True
 
         try:
             if path in _STOP_WHEN_CALLER_LEAVES:
@@ -344,6 +370,11 @@ class DataPlaneAuthMiddleware:
         finally:
             status_code = current_event_status.get()
             model_id = current_event_model.get()
+            if stream_failures:
+                status_code = stream_failures[0]
+            elif status_code == "completed" and not body_finished:
+                # The caller left, or the stream broke without a named error.
+                status_code = "stream_interrupted"
             self._emit(
                 request_id=request_id,
                 route_key=route_key,
@@ -358,6 +389,7 @@ class DataPlaneAuthMiddleware:
                 request_size=request_size,
                 tenant_id=subject.tenant_id,
             )
+            current_stream_failures.reset(stream_failures_token)
             current_event_model.reset(event_model_token)
             current_event_status.reset(event_status_token)
             current_media_declaration.reset(declaration_token)
@@ -739,8 +771,7 @@ def build_gateway_app(
                         async for chunk in source_stream:
                             yield chunk
                     except DownstreamError as stream_error:
-                        current_event_status.set(stream_error.code)
-                        log_stream_failure(stream_error.code, model=current_event_model.get())
+                        _stream_failed(stream_error.code)
                         event = json.dumps(
                             {
                                 "type": "media_bridge.error",
@@ -837,8 +868,7 @@ def build_gateway_app(
                             yield chunk
                     except (DownstreamError, ValueError) as error:
                         code = error.code if isinstance(error, DownstreamError) else "stream_failed"
-                        current_event_status.set(code)
-                        log_stream_failure(code, model=current_event_model.get())
+                        _stream_failed(code)
                         message = (
                             str(error) if code == OUTPUT_LIMIT_CODE else "Model stream failed."
                         )

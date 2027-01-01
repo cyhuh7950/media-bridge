@@ -124,7 +124,7 @@ def log_rejected_fields(fields: Iterable[str], *, model: str) -> None:
 
 
 def log_stream_failure(code: str, *, model: str | None) -> None:
-    """Record a failure after streaming began, when the request event can no longer see it."""
+    """Record a failure at once; the request event follows only when the stream is over."""
 
     context = current_provider_request.get()
     logging.getLogger(__name__).warning(
