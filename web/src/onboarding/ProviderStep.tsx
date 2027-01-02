@@ -49,7 +49,7 @@ export function ProviderStep({ csrfToken, onSaved }: { csrfToken: string; onSave
           <option value="analysis">분석 Provider</option>
           <option value="llm">Non-Vision LLM Provider</option>
         </select>
-        <ProviderCatalogPicker kind={kind} value={catalogId} onChange={(entry: ProviderCatalogEntry | null) => {
+        <ProviderCatalogPicker excludeSpeech kind={kind} value={catalogId} onChange={(entry: ProviderCatalogEntry | null) => {
           setCatalogId(entry?.provider_id ?? "");
           setName(entry?.display_name ?? "");
           setEndpoint(entry?.default_endpoint ?? "");

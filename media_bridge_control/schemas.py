@@ -10,6 +10,7 @@ from pydantic import ConfigDict, Field, StringConstraints, field_validator, mode
 
 from media_bridge.contracts import StrictModel
 from media_bridge.reasoning import ReasoningEffort
+from media_bridge.speech import AUDIO_EXTENSIONS
 
 
 class AdminStrictModel(StrictModel):
@@ -136,8 +137,8 @@ class ProviderCreate(AdminStrictModel):
         StringConstraints(pattern=r"^[a-z0-9][a-z0-9.-]{0,63}$"),
     ] | None = None
     capabilities: Annotated[
-        set[Literal["text", "image", "pdf", "ocr"]],
-        Field(max_length=4),
+        set[Literal["text", "image", "pdf", "ocr", "audio"]],
+        Field(max_length=5),
     ] = Field(default_factory=set)
     secret_ref: SecretReference
     api_key: Annotated[str, StringConstraints(min_length=1, max_length=4_096)] | None = None
@@ -172,8 +173,8 @@ class ProviderUpdate(NonEmptyUpdate):
         StringConstraints(pattern=r"^[a-z0-9][a-z0-9.-]{0,63}$"),
     ] | None = None
     capabilities: Annotated[
-        set[Literal["text", "image", "pdf", "ocr"]],
-        Field(max_length=4),
+        set[Literal["text", "image", "pdf", "ocr", "audio"]],
+        Field(max_length=5),
     ] | None = None
     secret_ref: SecretReference | None = None
     api_key: Annotated[str, StringConstraints(min_length=1, max_length=4_096)] | None = None
@@ -267,9 +268,9 @@ class TestLabPreviewRequest(AdminStrictModel):
     reasoning_effort: Literal["provider_default", "low", "medium", "high"] = "provider_default"
     conversion_profile: Literal["generic", "error_screenshot", "document"] = "generic"
     user_request: Annotated[str, StringConstraints(min_length=1, max_length=20_000)]
-    media_type: Literal["image", "pdf"]
+    media_type: Literal["image", "pdf", "audio"]
     filename: Annotated[str, StringConstraints(min_length=1, max_length=255)] | None = None
-    declared_mime: Literal["image/png", "image/jpeg", "image/webp", "application/pdf"]
+    declared_mime: Annotated[str, StringConstraints(max_length=64)]
     media_base64: Annotated[
         str,
         StringConstraints(min_length=1, max_length=2_796_204),
@@ -295,8 +296,18 @@ class TestLabPreviewRequest(AdminStrictModel):
             raise ValueError("media filename is unsafe")
         return value
 
+    @field_validator("declared_mime")
+    @classmethod
+    def validate_declared_mime(cls, value: str) -> str:
+        documents = {"image/png", "image/jpeg", "image/webp", "application/pdf"}
+        if value not in documents and value not in AUDIO_EXTENSIONS:
+            raise ValueError("media MIME is not supported")
+        return value
+
     @model_validator(mode="after")
     def validate_media_mime(self) -> "TestLabPreviewRequest":
+        if (self.media_type == "audio") != self.declared_mime.startswith("audio/"):
+            raise ValueError("audio media type and MIME do not match")
         if self.media_type == "pdf" and self.declared_mime != "application/pdf":
             raise ValueError("PDF media type and MIME do not match")
         if self.media_type == "image" and not self.declared_mime.startswith("image/"):
@@ -311,6 +322,8 @@ class TestLabRunRequest(TestLabPreviewRequest):
     def require_gateway_credentials(self) -> "TestLabRunRequest":
         if self.gateway_url is None or self.api_key is None:
             raise ValueError("downstream test requires gateway_url and api_key")
+        if self.media_type == "audio":
+            raise ValueError("the gateway does not accept audio")
         return self
 
 

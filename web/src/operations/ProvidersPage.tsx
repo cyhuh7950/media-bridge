@@ -6,8 +6,12 @@ import { ProviderCatalogPicker, type ProviderCatalogEntry, type ManagedProviderK
 import { booleanField, textField, type OperationsProps } from "./operationTypes";
 import { useAdminList } from "./useAdminList";
 
-function providerKindLabel(value: string): string {
-  return value === "analysis" ? "분석" : value === "llm" ? "Non‑Vision LLM" : value;
+function isSpeech(capabilities: unknown): boolean {
+  return Array.isArray(capabilities) && capabilities.includes("audio");
+}
+
+function providerKindLabel(value: string, capabilities: unknown): string {
+  return isSpeech(capabilities) ? "분석 · STT(음성)" : value === "analysis" ? "분석" : value === "llm" ? "Non‑Vision LLM" : value;
 }
 
 type DialogMode = "create" | "edit";
@@ -109,7 +113,7 @@ export function ProvidersPage({ role, csrfToken }: OperationsProps) {
 
   return (
     <section aria-labelledby="providers-title">
-      <div className="page-heading"><div><h1 id="providers-title">Provider 관리</h1><p>분석 Provider와 Non‑Vision LLM Provider를 관리합니다.</p></div>{writable ? <button type="button" onClick={openCreate}>Provider 등록</button> : null}</div>
+      <div className="page-heading"><div><h1 id="providers-title">Provider 관리</h1><p>텍스트 모델 앞에 둘 분석 엔진(문서, 사진, 음성)과 Non‑Vision LLM Provider를 관리합니다.</p></div>{writable ? <button type="button" onClick={openCreate}>Provider 등록</button> : null}</div>
       {failed ? <p role="alert">Provider 목록을 불러올 수 없습니다.</p> : null}
       {deleteFailed ? <p role="alert">선택한 Provider를 모두 삭제하지 못했습니다.</p> : null}
       {!writable ? <p>viewer는 Provider 설정을 읽기만 할 수 있습니다.</p> : null}
@@ -117,12 +121,13 @@ export function ProvidersPage({ role, csrfToken }: OperationsProps) {
       {items ? <>
         {writable && selectedIds.length > 0 ? <div className="inline-actions"><button type="button" className="danger-button" onClick={() => { void deleteSelected(); }}>선택 삭제 ({selectedIds.length})</button></div> : null}
         <table><thead><tr>{writable ? <th><input aria-label="전체 Provider 선택" type="checkbox" checked={allSelected} onChange={(event) => { setSelectedIds(event.target.checked ? items.map((item) => textField(item, "id")) : []); }} /></th> : null}<th>이름</th><th>종류</th><th>엔드포인트</th><th>상태</th><th>수정자</th><th>수정일시</th>{writable ? <th>작업</th> : null}</tr></thead>
-          <tbody>{items.map((item) => { const id = textField(item, "id"); return <tr key={id}>{writable ? <td><input aria-label={`${textField(item, "name")} 선택`} type="checkbox" checked={selectedIds.includes(id)} onChange={(event) => { toggleSelected(id, event.target.checked); }} /></td> : null}<td>{textField(item, "name")}</td><td>{providerKindLabel(textField(item, "kind"))}</td><td>{textField(item, "endpoint")}</td><td>{booleanField(item, "enabled") === true ? "활성" : "비활성"}</td><td>{textField(item, "updated_by") || "—"}</td><td>{textField(item, "updated_at") || "—"}</td>{writable ? <td><button type="button" className="secondary-button" onClick={() => { openEdit(item); }}>수정</button></td> : null}</tr>; })}</tbody>
+          <tbody>{items.map((item) => { const id = textField(item, "id"); return <tr key={id}>{writable ? <td><input aria-label={`${textField(item, "name")} 선택`} type="checkbox" checked={selectedIds.includes(id)} onChange={(event) => { toggleSelected(id, event.target.checked); }} /></td> : null}<td>{textField(item, "name")}</td><td>{providerKindLabel(textField(item, "kind"), item.capabilities)}</td><td>{textField(item, "endpoint")}</td><td>{booleanField(item, "enabled") === true ? "활성" : "비활성"}</td><td>{textField(item, "updated_by") || "—"}</td><td>{textField(item, "updated_at") || "—"}</td>{writable ? <td><button type="button" className="secondary-button" onClick={() => { openEdit(item); }}>수정</button></td> : null}</tr>; })}</tbody>
         </table>
       </> : null}
       {dialogMode ? <section className="dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="provider-dialog-title"><form className="dialog-card form-grid" onSubmit={(event) => { void submit(event); }}><h2 id="provider-dialog-title">{dialogMode === "create" ? "Provider 등록" : "Provider 수정"}</h2>
         <label htmlFor="provider-operation-kind">Provider 유형</label><select id="provider-operation-kind" value={kind} onChange={(event) => { setKind(event.target.value as ManagedProviderKind); setCatalogId(""); setReasoningEffort("provider_default"); }}><option value="analysis">분석 Provider</option><option value="llm">Non-Vision LLM Provider</option></select>
         <ProviderCatalogPicker kind={kind} value={catalogId} onChange={(entry: ProviderCatalogEntry | null) => { setCatalogId(entry?.provider_id ?? "__custom__"); setName(entry?.provider_id ?? ""); setAlias(entry?.provider_id.replace(/[^a-z0-9]+/g, "-") ?? ""); setModelId(entry?.default_model_id ?? ""); setEndpoint(entry?.default_endpoint ?? ""); setProtocol(entry?.protocol ?? "openai-chat-completions"); setCapabilities(entry?.capabilities ?? ["text"]); setReasoningEffort("provider_default"); }} />
+        {isSpeech(capabilities) ? <p>{catalogId === "custom-speech-compatible" ? "직접 운영하는 엔진도 등록할 수 있습니다. 주소 뒤의 /audio/transcriptions는 자동으로 붙으며, 키가 없는 엔진은 API 키를 비워 둡니다." : "이 회사에서 발급한 API 키를 입력하세요."} {dialogMode === "edit" ? "엔진이나 주소를 바꾸면 저장된 키는 지워지므로 새 키를 입력하세요." : "등록한 뒤 라우팅에 연결하고 테스트 랩에서 음성 파일로 확인합니다."}</p> : null}
         <label htmlFor="provider-operation-name">Provider 이름</label><input id="provider-operation-name" value={name} onChange={(event) => { setName(event.target.value); }} required />
         <label htmlFor="provider-operation-alias">Provider 약어</label><input id="provider-operation-alias" value={alias} onChange={(event) => { setAlias(event.target.value.toLowerCase()); }} placeholder="자동 생성되며 수정할 수 있습니다" required />
         <label htmlFor="provider-operation-model">기준 모델 (선택)</label><input id="provider-operation-model" value={modelId} onChange={(event) => { setModelId(event.target.value); }} placeholder="비워두면 Provider 기준 모델 사용" />

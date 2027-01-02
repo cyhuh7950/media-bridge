@@ -9,16 +9,19 @@ import logging
 import threading
 import time
 from collections import deque
+from collections.abc import Sequence
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from sqlalchemy import select
 
-from media_bridge.backends import image_without_metadata
+from media_bridge.backends import BackendStatus, image_without_metadata
+from media_bridge.speech import SpeechToTextBackend, is_speech_engine
 from media_bridge_control.db import Database
 from media_bridge_control.gateway_client import GatewayClient, GatewayClientError
 from media_bridge_control.models import Provider, RoutingProfile
+from media_bridge_control.provider_catalog import ProviderCatalogError, get_provider_catalog_entry
 from media_bridge_control.schemas import SecretReference, TestLabPreviewRequest, TestLabRunRequest
 from media_bridge_control.secrets import GatewaySecretResolver, SecretResolutionError
 from media_bridge_control.security import SecurityContext
@@ -83,7 +86,7 @@ class TestLabService:
         data = self._decode(request.media_base64)
         profile_id = request.routing_profile_id or self._default_profile_id()
         try:
-            profile, analysis, llm = self._providers(profile_id)
+            profile, analysis, llm = self._providers(profile_id, request.media_type)
             analysis_key = self._provider_key(analysis)
             llm_key = self._provider_key(llm)
             async with httpx.AsyncClient(
@@ -121,31 +124,51 @@ class TestLabService:
                 raise TestLabError("routing_profile_unavailable")
             return profile.id
 
-    def _providers(self, profile_id: Any) -> tuple[RoutingProfile, Provider, Provider]:
+    @staticmethod
+    def _engine_for(
+        media_type: str, candidates: Sequence[Provider | None]
+    ) -> Provider | None:
+        """Pick the engine that handles what arrived, whatever the order they were saved in."""
+
+        engines = [item for item in candidates if item is not None]
+        if media_type == "audio":
+            return next(
+                (item for item in engines if item.enabled and is_speech_engine(item.capabilities)),
+                None,
+            )
+        readers = [item for item in engines if not is_speech_engine(item.capabilities)]
+        # The console saves providers by name, so a photo provider can come first.
+        # _extract only speaks the document reader's protocol.
+        return next(
+            (item for item in readers if item.protocol == "upstage-document-digitization"),
+            readers[0] if readers else None,
+        )
+
+    def _providers(
+        self, profile_id: Any, media_type: str = "image"
+    ) -> tuple[RoutingProfile, Provider, Provider]:
         with self._database.session() as session:
             profile = session.get(RoutingProfile, profile_id)
             if profile is None or not profile.enabled:
                 raise TestLabError("routing_profile_unavailable")
             candidates = [session.get(Provider, item) for item in profile.analysis_provider_ids]
-            # The console saves providers by name, so a photo provider can come first.
-            # _extract only speaks the document reader's protocol.
-            analysis = next(
-                (
-                    item
-                    for item in candidates
-                    if item is not None and item.protocol == "upstage-document-digitization"
-                ),
-                candidates[0] if candidates else None,
-            )
+            analysis = self._engine_for(media_type, candidates)
+            if analysis is None and media_type == "audio":
+                raise TestLabError("speech_provider_unavailable")
             llm_id = profile.llm_provider_ids[0] if profile.llm_provider_ids else None
             llm = session.get(Provider, llm_id) if llm_id else None
             if analysis is None or llm is None or not analysis.enabled or not llm.enabled:
                 raise TestLabError("routing_provider_unavailable")
             return profile, analysis, llm
 
-    def _provider_key(self, provider: Provider) -> str:
+    def _provider_key(self, provider: Provider) -> str | None:
         if provider.encrypted_api_key:
             return self._security.decrypt_secret(provider.encrypted_api_key)
+        if provider.secret_ref_kind == "db" and is_speech_engine(  # noqa: S105
+            provider.capabilities
+        ):
+            # Engines inside a company often need no key.
+            return None
         return self._secret_resolver.resolve(
             SecretReference(
                 kind=SecretReference.model_validate(
@@ -162,11 +185,13 @@ class TestLabService:
         self,
         client: httpx.AsyncClient,
         provider: Provider,
-        key: str,
+        key: str | None,
         data: bytes,
         request: TestLabPreviewRequest,
     ) -> str:
-        mime_type: str = request.declared_mime
+        mime_type = request.declared_mime
+        if mime_type.startswith("audio/"):
+            return await self._transcribe(client, provider, key, data, mime_type)
         if mime_type.startswith("image/"):
             data, mime_type = await asyncio.to_thread(image_without_metadata, data)
         response = await client.post(
@@ -202,8 +227,31 @@ class TestLabService:
             return content.strip()
         raise ValueError("upstream_invalid_response")
 
+    @staticmethod
+    async def _transcribe(
+        client: httpx.AsyncClient, provider: Provider, key: str | None, data: bytes, mime_type: str
+    ) -> str:
+        model = provider.model_id
+        if model is None and provider.catalog_id is not None:
+            try:
+                model = get_provider_catalog_entry(provider.catalog_id).default_model_id
+            except ProviderCatalogError:
+                model = None
+        result = await SpeechToTextBackend(
+            protocol=provider.protocol or "",
+            endpoint=provider.endpoint,
+            model=model,
+            credential_loader=None if key is None else lambda: key,
+            client=client,
+        ).transcribe(data=data, mime_type=mime_type)
+        if result.status is BackendStatus.NO_TEXT:
+            raise TestLabError("speech_not_detected")
+        if result.status is not BackendStatus.SUCCESS or result.text is None:
+            raise TestLabError(f"speech_engine_{result.error_code}")
+        return result.text
+
     async def _answer(
-        self, client: httpx.AsyncClient, provider: Provider, key: str, prompt: str,
+        self, client: httpx.AsyncClient, provider: Provider, key: str | None, prompt: str,
         reasoning_effort: str = "provider_default",
     ) -> str:
         protocol = provider.protocol or "openai-chat-completions"

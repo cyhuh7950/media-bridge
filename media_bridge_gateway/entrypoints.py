@@ -38,6 +38,7 @@ from media_bridge.pdf_pipeline import PdfiumPageRenderer
 from media_bridge.preparation_v2 import v2_settings_from_environment
 from media_bridge.receipts import GateReceiptSigner
 from media_bridge.runtime_snapshot import capability_registry_from_snapshot
+from media_bridge.speech import is_speech_engine
 from media_bridge_control.audit import OperationalEventWriter
 from media_bridge_control.db import Database
 from media_bridge_control.models import Provider
@@ -266,11 +267,19 @@ def build_gateway_process_from_environment() -> GatewayProcess:
         ocr_provider = db_provider("upstage-document-parse", required=False)
         if ocr_provider is None:
             with db.session() as session:
-                ocr_provider = session.scalar(
-                    select(Provider).where(
-                        Provider.kind == "analysis",
-                        Provider.enabled.is_(True),
-                    ).order_by(Provider.name)
+                ocr_provider = next(
+                    (
+                        item
+                        for item in session.scalars(
+                            select(Provider).where(
+                                Provider.kind == "analysis",
+                                Provider.enabled.is_(True),
+                            ).order_by(Provider.name)
+                        )
+                        # A speech engine cannot read documents.
+                        if not is_speech_engine(item.capabilities)
+                    ),
+                    None,
                 )
         if ocr_provider is None:
             raise GatewayConfigurationError("analysis Provider is not configured")

@@ -18,6 +18,7 @@ from media_bridge.config_snapshot import (
 from media_bridge.gate import PreRequestGate
 from media_bridge.receipts import GateReceiptSigner
 from media_bridge.service import MediaBridgeService
+from media_bridge.speech import is_speech_engine
 from media_bridge_gateway.auth import SnapshotCredentialVerifier
 from media_bridge_gateway.contracts import (
     DataPlaneSubject,
@@ -119,11 +120,23 @@ def _snapshot_analysis_profile(
         if isinstance(p, dict) and p.get("enabled") is True and isinstance(p.get("id"), str)
         and isinstance(p.get("catalog_id"), str)
     }
+    # Images and documents never go to a speech engine, so one in the route changes nothing here.
+    speech = {
+        p.get("id")
+        for p in providers
+        if isinstance(p, dict) and is_speech_engine(p.get("capabilities"))
+    }
     plans: set[frozenset[object]] = set()
     for route in routes:
         if not isinstance(route, dict) or route.get("enabled") is not True:
             continue
         selected = route.get("analysis_provider_ids")
+        if isinstance(selected, list) and selected:
+            selected = [
+                item for item in selected if not isinstance(item, str) or item not in speech
+            ]
+            if not selected:
+                continue
         if not isinstance(selected, list) or not selected or any(
             not isinstance(item, str) or item not in catalog for item in selected
         ):

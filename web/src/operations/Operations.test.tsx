@@ -495,3 +495,41 @@ it("shows audit, operational event, health, and principal from their real endpoi
   expect(await screen.findAllByText("viewer")).toHaveLength(2);
   expect(screen.getByText("ok")).toBeInTheDocument();
 });
+
+it("registers a self-hosted speech engine that needs no key", async () => {
+  const calls: Array<{ path: string; method: string; body?: Record<string, unknown> }> = [];
+  const saved = { id: "speech-1", name: "office-stt", kind: "analysis", endpoint: "https://stt.example/v1", capabilities: ["audio"], enabled: true };
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>((input, init) => {
+    const path = requestPath(input);
+    const method = init?.method ?? "GET";
+    calls.push({ path, method, body: parseRequestBody(init?.body) });
+    if (path === "/admin/v1/providers" && method === "GET") return Promise.resolve(jsonResponse([saved]));
+    if (path.startsWith("/admin/v1/provider-catalog?kind=")) return Promise.resolve(jsonResponse([{
+      provider_id: "custom-speech-compatible",
+      display_name: "사용자 정의 STT (OpenAI 호환)",
+      kind: "analysis",
+      protocol: "openai-audio-transcriptions",
+      capabilities: ["audio"],
+      default_endpoint: null,
+      secret_env: null,
+      default_model_id: null,
+    }]));
+    if (path === "/admin/v1/providers" && method === "POST") return Promise.resolve(jsonResponse(saved, 201));
+    return Promise.reject(new Error(`unexpected request: ${method} ${path}`));
+  }));
+  const user = userEvent.setup();
+
+  render(<ProvidersPage role="admin" csrfToken="csrf" />);
+  expect(await screen.findByRole("cell", { name: "분석 · STT(음성)" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Provider 등록" }));
+  await screen.findByRole("option", { name: "사용자 정의 STT (OpenAI 호환)" });
+  await user.selectOptions(screen.getByLabelText("Provider 선택"), "custom-speech-compatible");
+  expect(screen.getByText(/키가 없는 엔진은 API 키를 비워 둡니다/)).toBeInTheDocument();
+  await user.type(screen.getByLabelText("HTTPS endpoint"), "https://stt.example/v1");
+  await user.click(screen.getByRole("button", { name: "등록" }));
+
+  await waitFor(() => { expect(calls.some((call) => call.method === "POST")).toBe(true); });
+  const body = calls.find((call) => call.method === "POST")?.body;
+  expect(body).toMatchObject({ kind: "analysis", catalog_id: "custom-speech-compatible", protocol: "openai-audio-transcriptions", capabilities: ["audio"] });
+  expect(body?.api_key).toBeUndefined();
+});

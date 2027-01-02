@@ -18,7 +18,7 @@ class ProviderCatalogEntry:
     display_name: str
     kind: ProviderKind
     protocol: str
-    capabilities: tuple[Literal["text", "image", "pdf", "ocr"], ...]
+    capabilities: tuple[Literal["text", "image", "pdf", "ocr", "audio"], ...]
     default_endpoint: str | None
     secret_env: str | None
     default_model_id: str | None
@@ -74,6 +74,56 @@ _CATALOG: tuple[ProviderCatalogEntry, ...] = (
         None,
         None,
         "vision",
+    ),
+    ProviderCatalogEntry(
+        "openai-speech",
+        "OpenAI STT",
+        "analysis",
+        "openai-audio-transcriptions",
+        ("audio",),
+        "https://api.openai.com/v1",
+        "OPENAI_API_KEY",
+        "gpt-transcribe",
+    ),
+    ProviderCatalogEntry(
+        "groq-speech",
+        "Groq STT",
+        "analysis",
+        "openai-audio-transcriptions",
+        ("audio",),
+        "https://api.groq.com/openai/v1",
+        "GROQ_API_KEY",
+        "whisper-large-v3-turbo",
+    ),
+    ProviderCatalogEntry(
+        "deepgram-speech",
+        "Deepgram STT",
+        "analysis",
+        "deepgram-listen",
+        ("audio",),
+        "https://api.deepgram.com/v1/listen",
+        "DEEPGRAM_API_KEY",
+        "nova-3",
+    ),
+    ProviderCatalogEntry(
+        "elevenlabs-speech",
+        "ElevenLabs STT",
+        "analysis",
+        "elevenlabs-speech-to-text",
+        ("audio",),
+        "https://api.elevenlabs.io/v1/speech-to-text",
+        "ELEVENLABS_API_KEY",
+        "scribe_v2",
+    ),
+    ProviderCatalogEntry(
+        "custom-speech-compatible",
+        "사용자 정의 STT (OpenAI 호환)",
+        "analysis",
+        "openai-audio-transcriptions",
+        ("audio",),
+        None,
+        None,
+        None,
     ),
     ProviderCatalogEntry(
         "openai",

@@ -39,9 +39,18 @@ npm uninstall -g @cyhuh/media-bridge
 `--keep-config` 또는 `--delete-config`를 명시할 수 있고, 플래그가 없으면 안전하게 설정을 보존합니다.
 Media Bridge가 소유하지 않은 파일은 삭제하지 않습니다. 마지막 npm 명령은 전역 CLI 패키지를 제거합니다.
 
-이미지·PDF가 포함된 요청을 모델 호출 전에 판정하고, Non-Vision 모델에는 OCR·Vision 설명과
-sanitizer를 통과한 텍스트만 전달하는 fail-closed MCP 제품입니다. Solar는 교체 가능한 텍스트
-분석 backend 중 하나입니다.
+Media Bridge는 글자만 다루는 모델(예: Solar)을 보완하는 틀입니다. 모델이 직접 다루지 못하는 입력이
+오면 모델 앞에 등록해 둔 엔진이 먼저 처리하고, 모델은 그 결과로 나온 텍스트를 받아 답합니다.
+무엇을 처리할 수 있는지는 앞에 어떤 엔진을 넣었는지에 따라 정해집니다.
+
+| 앞에 넣는 엔진 | 처리하는 입력 | 지금 쓸 수 있는 곳 |
+| --- | --- | --- |
+| OCR 엔진 | 이미지와 PDF 속 글자 | 외부 API, MCP, 관리 콘솔 테스트 랩 |
+| 사진 설명 엔진 | 글자가 없는 사진 | 외부 API, MCP |
+| STT 엔진 | 음성 | 관리 콘솔 등록과 테스트 랩(외부 API 입력은 아직 받지 않음) |
+
+요청은 모델 호출 전에 판정하며, 앞단 처리가 실패하면 모델을 호출하지 않습니다(fail-closed). Solar도
+다른 텍스트 모델로 바꿀 수 있습니다.
 
 핵심 안전 경계는 MCP 도구의 선택 호출이 아니라 `/v1/responses` ingress와 `RouterAdapter`입니다.
 

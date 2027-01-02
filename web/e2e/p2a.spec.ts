@@ -206,7 +206,7 @@ test.describe.serial("P2a and P2b actual Admin API browser boundary", () => {
       await page.getByLabel("Connection").selectOption({ label: "gateway-local" });
       await page.getByLabel("대상 모델").fill("vendor/text-model");
       await page.getByLabel("사용자 요청").fill("이미지 오류를 설명해줘");
-      await page.getByLabel(/이미지 또는 PDF/).setInputFiles({
+      await page.getByLabel(/이미지, PDF 또는 음성/).setInputFiles({
         name: "error.png",
         mimeType: "image/png",
         buffer: Buffer.from([137, 80, 78, 71]),
@@ -218,7 +218,7 @@ test.describe.serial("P2a and P2b actual Admin API browser boundary", () => {
       await page.getByRole("button", { name: "결과 지우기" }).click();
 
       await page.getByLabel("사용자 요청").fill("명시적 downstream 시험");
-      await page.getByLabel(/이미지 또는 PDF/).setInputFiles({
+      await page.getByLabel(/이미지, PDF 또는 음성/).setInputFiles({
         name: "error.png",
         mimeType: "image/png",
         buffer: Buffer.from([137, 80, 78, 71]),
@@ -260,7 +260,7 @@ test.describe.serial("P2a and P2b actual Admin API browser boundary", () => {
       await expect(viewerPage.getByRole("button", { name: "연결 시험" })).toHaveCount(0);
       await viewerPage.goto(`${baseURL}/test-lab`);
       await expect(viewerPage.getByText(/viewer는 시험 본문/)).toBeVisible();
-      await expect(viewerPage.getByLabel(/이미지 또는 PDF/)).toHaveCount(0);
+      await expect(viewerPage.getByLabel(/이미지, PDF 또는 음성/)).toHaveCount(0);
       await expectNoSeriousAccessibilityViolations(viewerPage);
     } finally {
       await viewerContext.close();

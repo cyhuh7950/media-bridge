@@ -17,6 +17,11 @@ def test_analysis_catalog_contains_real_media_analysis_contracts() -> None:
         "anthropic-vision",
         "gemini-vision",
         "custom-vision-compatible",
+        "openai-speech",
+        "groq-speech",
+        "deepgram-speech",
+        "elevenlabs-speech",
+        "custom-speech-compatible",
     ]
     assert entries[0].protocol == "upstage-document-digitization"
     assert entries[0].capabilities == ("ocr", "pdf")
