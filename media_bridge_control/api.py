@@ -1006,6 +1006,8 @@ def build_control_app(
                 "media_size_invalid",
                 "routing_profile_required",
                 "routing_provider_unavailable",
+                "speech_not_detected",
+                "speech_provider_unavailable",
             }:
                 status = 400
             return _error(error.code, status)

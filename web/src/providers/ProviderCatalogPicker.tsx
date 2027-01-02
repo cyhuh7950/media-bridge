@@ -19,10 +19,12 @@ export function ProviderCatalogPicker({
   kind,
   value,
   onChange,
+  excludeSpeech = false,
 }: {
   kind: ManagedProviderKind;
   value: string;
   onChange: (entry: ProviderCatalogEntry | null) => void;
+  excludeSpeech?: boolean;
 }) {
   const [entries, setEntries] = useState<ProviderCatalogEntry[] | null>(null);
   const [loadedKind, setLoadedKind] = useState<ManagedProviderKind | null>(null);
@@ -58,7 +60,7 @@ export function ProviderCatalogPicker({
       >
         <option value="">{loadedKind !== kind ? "목록을 불러오는 중…" : "Provider를 선택하세요"}</option>
         {loadedKind === kind ? <option value="__custom__">사용자 정의</option> : null}
-        {loadedKind === kind ? entries?.map((entry) => <option key={entry.provider_id} value={entry.provider_id}>{entry.display_name}</option>) : null}
+        {loadedKind === kind ? entries?.filter((entry) => !excludeSpeech || !entry.capabilities.includes("audio")).map((entry) => <option key={entry.provider_id} value={entry.provider_id}>{entry.display_name}</option>) : null}
       </select>
       {failed ? <p role="alert">Provider 카탈로그를 불러올 수 없습니다.</p> : null}
     </>

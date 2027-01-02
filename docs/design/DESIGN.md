@@ -7,13 +7,15 @@
 
 ## 1. 문제와 목표
 
+**제품 정의(신산님, 2027-01-02):** Media Bridge는 미디어를 변환하는 제품이 아니라 Solar처럼 글자만 다루는 모델을 보완하는 틀이다. 모델이 다루지 못하는 입력은 모델 앞에 넣은 엔진이 처리한다. OCR 엔진을 넣으면 이미지 속 글자를, 사진 설명 엔진을 넣으면 사진을, STT 엔진을 넣으면 음성을 다룰 수 있다. 어떤 입력을 지원하는지는 제품의 고정 기능이 아니라 앞에 넣은 엔진이 결정한다.
+
 설치형 Media Bridge는 한 PC에서 단일 사용자가 미디어를 분석하고 Non-Vision LLM으로 전달하는 개인 실행 환경이다. 배포형은 서버의 공용 Endpoint를 통해 여러 LLM·Agent·사용자가 호출하고, Provider·키·라우팅·비용·운영 상태를 중앙에서 관리해야 한다.
 
 목표는 다음과 같다.
 
 - 외부 클라이언트가 OpenAI 호환 또는 Anthropic 호환 Endpoint로 Media Bridge를 등록하고 호출한다.
 - 사용자·클라이언트별 API 키, tenant, 권한, 만료와 폐기를 관리한다.
-- 이미지·PDF 분석 Provider와 Non-Vision LLM Provider를 카탈로그에서 선택하고 필요한 키만 설정한다.
+- 모델 앞에 둘 분석 엔진(OCR, 사진 설명, STT)과 Non-Vision LLM Provider를 카탈로그에서 선택하고 필요한 키만 설정한다.
 - 분석 Provider와 Non-Vision LLM Provider를 명시적인 라우팅 프로필로 N:N 연결한다.
 - 요청·사용량·비용·Provider 상태·오류·감사 이벤트를 운영자가 확인한다.
 - 미디어 검증·분석·정제에 실패하면 LLM 호출을 하지 않는 fail-closed 경계를 유지한다.
@@ -23,7 +25,7 @@
 - 설치형 CLI의 단일 사용자 lifecycle을 배포형 관리 화면으로 대체하지 않는다.
 - Provider API 키 원문을 DB·로그·snapshot·브라우저 저장소에 보관하지 않는다.
 - 모든 Provider를 자동으로 발견하거나 임의의 endpoint를 안전성 검증 없이 허용하지 않는다.
-- embedding·reranker·음성·비디오 기능을 이 설계에서 자동 지원한다고 가정하지 않는다.
+- embedding·reranker·비디오는 이 설계의 범위가 아니다. 음성은 STT 엔진을 등록했을 때만 처리하며, 현재 범위는 §4.5를 따른다.
 - 운영 배포·인증서·실제 외부 비용 호출은 개발 작업의 완료로 간주하지 않는다.
 
 ## 3. 역할과 권한
@@ -87,6 +89,26 @@ Anthropic 호환 요청은 내부 정규화 후 동일한 미디어·라우팅 �
 - 기본값 4는 PR #68부터 직접 경로에 쓰던 값이다. 공급자별 최적값을 잰 것은 아니다. 상한 16은 공급자 연결 풀 20개를 한 요청이 모두 차지하지 않게 정했다.
 - 정산을 쓰지 않는 `prepare_for_model`은 같은 멱등 키의 요청이 한 변환을 나눠 쓴다. 기다리는 요청자가 모두 떠났을 때만 멈추며, 멈춘 뒤 같은 키로 다시 보내면 새로 변환한다.
 
+### 4.5 STT 엔진 등록 (MB-STT-1)
+
+음성을 다루려면 Solar 앞에 STT 엔진을 넣는다. 특정 회사나 서버에 묶지 않고 아래 세 방식으로 범용 엔진을 등록한다.
+
+| 방식(protocol) | 등록할 수 있는 엔진 | 인증 | 텍스트 위치 |
+| --- | --- | --- | --- |
+| `openai-audio-transcriptions` | OpenAI, Groq, 같은 규격을 쓰는 자체 운영 엔진 | `Authorization: Bearer` 또는 없음 | `text` |
+| `deepgram-listen` | Deepgram | `Authorization: Token` | `results.channels[0].alternatives[0].transcript` |
+| `elevenlabs-speech-to-text` | ElevenLabs | `xi-api-key` | `text` |
+
+- STT 엔진은 유형 `analysis`, capability `audio` 하나로 저장한다. 이미지용 capability와 섞거나 다른 방식과 조합하면 `speech_provider_invalid`로 거절한다. DB 구조는 바꾸지 않는다.
+- 목록에서 고른 엔진과 방식이 다르면 같은 오류로 거절한다. Gateway가 목록 이름으로 문서·사진 엔진을 고르기 때문이다.
+- STT 엔진을 다른 엔진이나 다른 서버 주소로 바꾸면 저장된 키를 지운다. 이전 회사의 키가 새 주소로 전송되는 것을 막는다.
+- 주소는 HTTPS만 받는다. 키가 없는 사내 엔진은 API 키를 비워 등록하며, 이때 인증 헤더를 보내지 않는다.
+- 들어온 입력에 맞는 엔진을 고른다. 음성은 라우팅에 있는 활성 STT 엔진으로, 이미지와 PDF는 STT가 아닌 엔진으로만 간다. 등록 순서와 이름은 영향을 주지 않는다.
+- 말소리가 없거나 엔진이 실패하면 LLM을 호출하지 않는다.
+- 파일 이름은 엔진에 보내지 않는다. 음성 파일 안의 부가 정보(제목, 위치 등)는 아직 지우지 않는다.
+- **현재 범위:** 관리 콘솔의 등록, 라우팅, 테스트 랩 상단 시험(최대 2 MiB). 외부 API와 MCP는 음성을 받지 않는다.
+- **다음 범위(별도 승인):** 외부 API의 음성 입력, 음성 길이 기준의 견적과 정산(DB 단계와 Eoul 계약 변경), 긴 녹음 처리, 부가 정보 제거.
+
 ## 5. 기능 요구사항과 수용 기준
 
 ### Endpoint·호환성
@@ -125,6 +147,8 @@ Media Bridge 카탈로그는 OmniRoute 전체 348개를 복사하지 않고, 실
 | 분석 | Anthropic Vision endpoint | 이미지 분석 | Anthropic Messages; vision capability 모델 확인 필요 |
 | 분석 | Google Gemini Vision endpoint | 이미지 분석 | Gemini 호환; 모델별 이미지 capability 확인 필요 |
 | 분석 | 사용자 정의 OpenAI/Anthropic 호환 Vision endpoint | 사내·자체 호스팅 분석 | 고급 등록에서 protocol·capability·모델을 명시하고 연결 시험 |
+| 분석 | OpenAI·Groq·Deepgram·ElevenLabs STT | 음성을 글자로 인식 | §4.5의 방식 |
+| 분석 | 사용자 정의 STT (OpenAI 호환) | 사내·자체 호스팅 음성 인식 | 주소만 필수. 모델과 키는 엔진이 요구할 때 입력 |
 | Non-Vision LLM | OmniRoute | 여러 LLM으로의 배포형 downstream | OpenAI 호환 endpoint; 배포형 Media Bridge에서 우선 연결 |
 | Non-Vision LLM | OpenAI | 텍스트 생성 | OpenAI Chat Completions/Responses; text-only 모델 선택 |
 | Non-Vision LLM | Anthropic | 텍스트 생성 | Anthropic Messages; text-only 모델 선택 |

@@ -79,7 +79,13 @@ def _install_valid_gateway_environment(
         def __init__(self) -> None:
             self.provider_id_reads: list[object] = []
 
+        def scalars(self, _statement: Any) -> list[object]:
+            capability = os.environ["TEST_DB_ONLY_ANALYSIS"]
+            return [SimpleNamespace(id="only", capabilities=[capability])]
+
         def scalar(self, statement: Any) -> object:
+            if "TEST_DB_ONLY_ANALYSIS" in os.environ:
+                return None
             providers = [
                 SimpleNamespace(
                     id="00000000-0000-0000-0000-000000000001",
@@ -310,6 +316,42 @@ def test_images_only_go_to_the_routed_vision_provider(
     )
 
     assert _snapshot_analysis_profile(snapshot, running) == profile
+
+
+@pytest.mark.parametrize("catalog_id", ["custom-speech-compatible", None])
+@pytest.mark.parametrize("separate_route", [False, True])
+def test_speech_engine_does_not_change_how_images_are_handled(
+    catalog_id: str | None, separate_route: bool
+) -> None:
+    snapshot: Any = SimpleNamespace(
+        body={
+            "providers": [
+                {"id": "ocr", "catalog_id": "upstage-document-parse", "enabled": True},
+                {
+                    "id": "speech",
+                    "catalog_id": catalog_id,
+                    "enabled": True,
+                    "capabilities": ["audio"],
+                },
+            ],
+            "routing_profiles": [
+                {"enabled": True, "analysis_provider_ids": ids}
+                for ids in ([["ocr"], ["speech"]] if separate_route else [["speech", "ocr"]])
+            ],
+        }
+    )
+
+    assert _snapshot_analysis_profile(snapshot, None) == "document"
+
+
+def test_speech_engine_is_not_mistaken_for_a_document_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_valid_gateway_environment(tmp_path, monkeypatch)
+    monkeypatch.setenv("TEST_DB_ONLY_ANALYSIS", "audio")
+
+    with pytest.raises(GatewayConfigurationError, match="analysis Provider"):
+        build_gateway_process_from_environment()
 
 
 def test_invalid_gateway_port_fails_before_process_resources_are_built(

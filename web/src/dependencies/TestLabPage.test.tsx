@@ -117,3 +117,50 @@ it("hides test controls from viewer", () => {
   expect(screen.getByText(/viewer는 시험을 실행할 수 없습니다/)).toBeInTheDocument();
   expect(screen.queryByLabelText(/질문에 첨부할 이미지/)).not.toBeInTheDocument();
 });
+
+const recording = () => new File([new Uint8Array([1, 2, 3])], "meeting.mp3", { type: "audio/mpeg" });
+
+it("sends a recording as audio and explains a missing speech engine", async () => {
+  const user = userEvent.setup();
+  const fetchMock = vi.fn<typeof fetch>((input) => requestUrl(input).endsWith("/models")
+    ? Promise.resolve(jsonResponse([]))
+    : Promise.resolve(new Response(JSON.stringify({ error: { code: "speech_provider_unavailable" } }), { status: 400, headers: { "content-type": "application/json" } })));
+  vi.stubGlobal("fetch", fetchMock);
+  render(<TestLabPage role="operator" csrfToken="csrf-value" />);
+  await user.type(screen.getByLabelText("질문"), "요약해 줘");
+  await user.upload(screen.getByLabelText(/질문에 첨부할 이미지/), recording());
+  submit(screen.getByRole("button", { name: "전체 파이프라인 시험" }));
+  expect(await screen.findByText(/라우팅에 STT 엔진이 없습니다/)).toBeInTheDocument();
+  const body = requestBody(fetchMock, "/admin/v1/test-lab/preview");
+  expect(body.media_type).toBe("audio");
+  expect(body.declared_mime).toBe("audio/mpeg");
+});
+
+it("does not send a recording through the external flow yet", async () => {
+  const user = userEvent.setup();
+  const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(jsonResponse([])));
+  vi.stubGlobal("fetch", fetchMock);
+  render(<TestLabPage role="operator" csrfToken="csrf-value" />);
+  await user.type(screen.getByLabelText("질문"), "요약해 줘");
+  await user.upload(screen.getByLabelText(/질문에 첨부할 이미지/), recording());
+  await user.type(screen.getByLabelText("Media Bridge 접근 키 원문"), "mbc-test-key");
+  submit(screen.getByRole("button", { name: "외부 클라이언트 전체 흐름 시험" }));
+  expect(await screen.findByText(/음성은 아직 전체 파이프라인 시험에서만/)).toBeInTheDocument();
+  expect(fetchMock.mock.calls.some(([input]) => requestUrl(input).endsWith("/run"))).toBe(false);
+});
+
+it("treats a WebM recording as audio even when the browser calls it video", async () => {
+  const user = userEvent.setup();
+  const fetchMock = vi.fn<typeof fetch>((input) => requestUrl(input).endsWith("/models")
+    ? Promise.resolve(jsonResponse([]))
+    : Promise.resolve(new Response(JSON.stringify({ error: { code: "speech_engine_upstream_http" } }), { status: 502, headers: { "content-type": "application/json" } })));
+  vi.stubGlobal("fetch", fetchMock);
+  render(<TestLabPage role="operator" csrfToken="csrf-value" />);
+  await user.type(screen.getByLabelText("질문"), "요약해 줘");
+  const input = screen.getByLabelText<HTMLInputElement>(/질문에 첨부할 이미지/);
+  expect(input.accept).toContain("video/webm");
+  await user.upload(input, new File([new Uint8Array([1])], "memo.webm", { type: "video/webm" }));
+  submit(screen.getByRole("button", { name: "전체 파이프라인 시험" }));
+  expect(await screen.findByText(/STT 엔진이 요청을 거절했습니다/)).toBeInTheDocument();
+  expect(requestBody(fetchMock, "/admin/v1/test-lab/preview")).toMatchObject({ media_type: "audio", declared_mime: "audio/webm" });
+});

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -12,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from media_bridge.reasoning import reasoning_capability
+from media_bridge.speech import SPEECH_PROTOCOLS, is_speech_engine
 from media_bridge_control.db import Database
 from media_bridge_control.models import (
     ClientCredential,
@@ -123,7 +125,19 @@ class ConfigurationService:
                         **request.model_dump(exclude_unset=True),
                     }
                 )
-                for field, value in self._provider_values(candidate).items():
+                values = self._provider_values(candidate)
+                if is_speech_engine(values["capabilities"]):
+                    other_engine = values["catalog_id"] != row.catalog_id
+                    if other_engine and "model_id" not in request.model_fields_set:
+                        values["model_id"] = None
+                    # Speech engines may need no key, so a blank one is not noticed: never
+                    # let the key of one company follow the engine to another address.
+                    if (
+                        other_engine
+                        or urlsplit(values["endpoint"]).netloc != urlsplit(row.endpoint).netloc
+                    ):
+                        row.encrypted_api_key = None
+                for field, value in values.items():
                     setattr(row, field, value)
                 if request.api_key is not None:
                     row.encrypted_api_key = self._security.encrypt_secret(request.api_key)
@@ -140,6 +154,7 @@ class ConfigurationService:
         protocol = request.protocol
         capabilities = request.capabilities
         effective_model_id = request.model_id
+        entry = None
         if request.catalog_id is not None:
             try:
                 entry = get_provider_catalog_entry(request.catalog_id)
@@ -151,6 +166,19 @@ class ConfigurationService:
             protocol = protocol or entry.protocol
             capabilities = capabilities or set(entry.capabilities)
             effective_model_id = effective_model_id or entry.default_model_id
+        # One engine listens or looks, never both: routing tells them apart by this.
+        speech = is_speech_engine(capabilities) or protocol in SPEECH_PROTOCOLS
+        if speech and (
+            request.kind != "analysis"
+            or protocol not in SPEECH_PROTOCOLS
+            or set(capabilities) != {"audio"}
+        ):
+            raise ConfigurationError("speech_provider_invalid")
+        # The gateway picks document and photo engines by catalog entry, so it has to agree.
+        if entry is not None and (speech or is_speech_engine(entry.capabilities)) and (
+            protocol != entry.protocol or not is_speech_engine(entry.capabilities)
+        ):
+            raise ConfigurationError("speech_provider_invalid")
         effort = request.reasoning_effort or "provider_default"
         if effort != "provider_default":
             capability = reasoning_capability(request.catalog_id, protocol, effective_model_id)

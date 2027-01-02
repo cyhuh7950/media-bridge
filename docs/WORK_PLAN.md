@@ -165,6 +165,20 @@
 
 **제외:** 견적·표·영수증 계약 변경, Eoul 코드 변경, 실제 공급자와 실제 Claude Desktop 지연 측정(별도 승인).
 
+### MB-STT-1: STT 엔진 등록
+
+**설계 추적:** DESIGN §1 제품 정의, §4.5.
+
+**수정 대상:** `media_bridge/speech.py`(신규), `media_bridge_control/provider_catalog.py`, `schemas.py`, `configuration.py`, `test_lab.py`, `api.py`, `media_bridge_gateway/entrypoints.py`, `runtime.py`, 관리 화면의 Provider·테스트 랩·첫 설정, 업무 매뉴얼
+
+**수용 기준:** 범용 STT 엔진 5종을 목록에서 골라 등록한다. 키가 없는 엔진도 등록된다. 테스트 랩에서 음성이 텍스트로 바뀌어 LLM에 전달되고 음성 원본은 LLM에 가지 않는다. 무음과 엔진 실패에는 LLM 호출이 0건이다. STT 엔진을 등록해도 이미지·PDF 경로와 Eoul 견적은 그대로다.
+
+**시험:** `tests/unit/test_speech.py`, `tests/control/unit/test_speech_provider.py`, `tests/control/integration/test_speech_engine_api.py`, `tests/gateway/unit/test_entrypoint.py`, 화면 시험, 전체 시험. 실제 엔진 시험은 ysna 서버의 STT 엔진으로 한다.
+
+**배포·복귀:** 신산님 승인 뒤 Control과 Data를 교체한다. DB 변경은 없고 직전 이미지로 되돌린다. STT 엔진을 등록한 뒤 이전 Data로 되돌리면 STT가 들어간 경로에서 이미지 견적이 끊길 수 있으므로, 먼저 STT를 라우팅에서 빼고 다시 발행한다.
+
+**제외:** 외부 API의 음성 입력, 음성 길이 정산, 긴 녹음, 음성 파일의 부가 정보 제거(DESIGN §4.5 다음 범위).
+
 ## 4. 통합·branch·checkpoint
 
 각 Stage는 RED 테스트 → 최소 구현 → GREEN → 해당 범위 검증 → commit → SSH alias push 순서로 진행한다. branch는 최신 `origin/main`에서 하나만 만들고 `.worktree`에서 checkout한다. PR은 정확한 검증 commit으로만 생성하며, main 병합 후 merged-main smoke와 branch/worktree 삭제를 수행한다.
@@ -182,3 +196,4 @@
 | 일시 | 변경 | 이유 | 승인 |
 | --- | --- | --- | --- |
 | 2026-09-18 | 초안 작성 | 설치형과 차별되는 배포형 운영 범위 확정 | 검토중 |
+| 2027-01-02 | MB-STT-1 추가 | 제품 정의를 "글자만 다루는 모델 앞에 엔진을 넣는 틀"로 바로잡고 STT 엔진 등록부터 개발 | 신산님 지시 |
