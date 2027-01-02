@@ -6,6 +6,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import re
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import suppress
 from contextvars import ContextVar
@@ -14,6 +15,7 @@ from datetime import UTC, datetime
 from typing import Literal, Protocol
 
 from media_bridge.acquisition import MediaAcquirer
+from media_bridge.audio_input import AudioPart, InputPart
 from media_bridge.backends import BackendStatus, OcrBackend, VisionBackend
 from media_bridge.capabilities import CapabilityRegistry, CapabilityResolution, CapabilityState
 from media_bridge.contracts import (
@@ -33,7 +35,7 @@ from media_bridge.pdf_pipeline import (
     RenderedPdfPage,
 )
 from media_bridge.receipts import GateReceiptSigner, ReceiptBinding
-from media_bridge.sanitizer import sanitize_model_text
+from media_bridge.sanitizer import normalize_model_text, sanitize_model_text
 from media_bridge.workspace import CleanupError, TemporaryMediaWorkspace
 
 ConversionProfile = Literal["generic", "error_screenshot", "document"]
@@ -49,6 +51,8 @@ class Departure(Protocol):
 caller_gone: ContextVar[Departure | None] = ContextVar("caller_gone", default=None)
 # Which media item of the request, counted from zero, the current backend call belongs to.
 current_media_position: ContextVar[int | None] = ContextVar("media_position", default=None)
+# A recording could say this to pass itself off as another attachment.
+_SPOKEN_LABEL = re.compile(r"\[(\s*media\s*\d[^\[\]]*)\]", re.IGNORECASE)
 # The event loop keeps only weak references to tasks; these may outlive a cancelled request.
 _conversions: set[asyncio.Task[None]] = set()
 
@@ -64,10 +68,11 @@ class Sanitizer(Protocol):
 
 
 class GateFailureError(RuntimeError):
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, *, http_status: int = 400) -> None:
         super().__init__(message)
         self.code = code
         self.safe_message = message
+        self.http_status = http_status
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +100,7 @@ class DownstreamPayload:
 class GateOutcome:
     public: PrepareForModelResult
     prepared: DownstreamPayload | None
+    http_status: int = 400
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,15 +113,20 @@ class ConvertedContext:
 
 @dataclass(frozen=True, slots=True)
 class _ConvertedMedia:
-    media_type: Literal["image", "pdf"]
+    media_type: Literal["image", "pdf", "audio"]
     ocr_sections: list[str]
     description_sections: list[str]
     converted_sections: list[str]
     forbidden_locators: list[str]
 
 
-class _ConversionStoppedError(Exception):
+class ConversionStoppedError(Exception):
     """The request failed or was abandoned, so this item goes no further."""
+
+
+class SpeechEngine(Protocol):
+    async def transcribe(self, part: AudioPart, *, stopped: Callable[[], bool]) -> str:
+        """Return what was said, or raise GateFailureError."""
 
 
 def _canonical_digest(value: object) -> str:
@@ -148,9 +159,11 @@ class PreRequestGate:
         pdf_renderer: PdfPageRenderer | None = None,
         now: Callable[[], datetime] | None = None,
         parallel_media: int = DEFAULT_PARALLEL_MEDIA,
+        speech_engine_for: Callable[[str], SpeechEngine | None] | None = None,
     ) -> None:
         self._registry = registry
         self.parallel_media = parallel_media
+        self._speech_engine_for = speech_engine_for
         self._acquirer = acquirer
         self._ocr_backend = ocr_backend
         self._vision_backend = vision_backend
@@ -180,8 +193,10 @@ class PreRequestGate:
         if resolution.capability is None:
             return self._blocked(request, "capability_unknown", "Target capability is unknown.")
 
-        if resolution.state is CapabilityState.VISION and detection.media_count:
-            if not resolution.capability.supports_all(detection.modalities):
+        # Recordings always become text first, whatever the model can look at itself.
+        visible = detection.modalities - {"audio"}
+        if resolution.state is CapabilityState.VISION and visible:
+            if not resolution.capability.supports_all(visible):
                 return self._blocked(
                     request,
                     "unsupported_media_modality",
@@ -213,9 +228,12 @@ class PreRequestGate:
                     request.content,
                     conversion_profile=request.conversion_profile,
                     tenant_id=tenant_id,
+                    target_id=target_id,
                 )
             except GateFailureError as failure:
-                return self._blocked(request, failure.code, failure.safe_message)
+                return self._blocked(
+                    request, failure.code, failure.safe_message, http_status=failure.http_status
+                )
             except Exception:
                 return self._blocked(
                     request,
@@ -272,37 +290,51 @@ class PreRequestGate:
 
     async def extract_context(
         self,
-        content: list[ContentPart],
+        content: Sequence[InputPart],
         *,
         conversion_profile: ConversionProfile,
         tenant_id: str,
+        target_id: str | None = None,
     ) -> ConvertedContext:
         (context,) = await self.extract_contexts(
-            [(content, conversion_profile)], tenant_id=tenant_id
+            [(content, conversion_profile)], tenant_id=tenant_id, target_id=target_id
         )
         return context
 
     async def extract_contexts(
         self,
-        messages: Sequence[tuple[Sequence[ContentPart], ConversionProfile]],
+        messages: Sequence[tuple[Sequence[InputPart], ConversionProfile]],
         *,
         tenant_id: str,
+        target_id: str | None = None,
     ) -> list[ConvertedContext]:
         """Convert the media of several messages, a few items at a time.
+
+        ``target_id`` is the answering model; its route decides which engine hears recordings.
 
         A failure, a departed caller or a cancellation starts nothing new, but calls already
         sent run to their end: cutting one off would leave its cost unsettled.
         """
-        if self.analysis_profile is None:
-            raise GateFailureError(
-                "conversion_failed", "No unambiguous analysis route is configured."
-            )
-        jobs: list[tuple[MediaPart, int, ConversionProfile]] = []
+        jobs: list[tuple[MediaPart | AudioPart, int, ConversionProfile]] = []
         for content, profile in messages:
-            parts = [part for part in content if isinstance(part, MediaPart)]
+            parts = [part for part in content if isinstance(part, MediaPart | AudioPart)]
             if not parts:
                 raise GateFailureError("media_required", "At least one media item is required.")
             jobs.extend((part, number, profile) for number, part in enumerate(parts, start=1))
+
+        if self.analysis_profile is None and any(isinstance(job[0], MediaPart) for job in jobs):
+            raise GateFailureError(
+                "conversion_failed", "No unambiguous analysis route is configured."
+            )
+        speech: SpeechEngine | None = None
+        if any(isinstance(job[0], AudioPart) for job in jobs):
+            if self._speech_engine_for is not None and target_id is not None:
+                speech = self._speech_engine_for(target_id)
+            if speech is None:
+                raise GateFailureError(
+                    "speech_provider_unavailable",
+                    "No speech-to-text engine is available for this model.",
+                )
 
         waiting = iter(enumerate(jobs))
         converted: dict[int, _ConvertedMedia] = {}
@@ -324,10 +356,16 @@ class PreRequestGate:
                 part, number, profile = job
                 current_media_position.set(position)
                 try:
-                    converted[position] = await self._convert_media(
-                        part, number, profile, tenant_id=tenant_id, stopped=stopped
-                    )
-                except _ConversionStoppedError:
+                    if isinstance(part, AudioPart):
+                        assert speech is not None
+                        converted[position] = await self._convert_audio(
+                            speech, part, number, stopped=stopped
+                        )
+                    else:
+                        converted[position] = await self._convert_media(
+                            part, number, profile, tenant_id=tenant_id, stopped=stopped
+                        )
+                except ConversionStoppedError:
                     return
                 except Exception as failure:
                     failures[position] = failure
@@ -349,10 +387,25 @@ class PreRequestGate:
         results = iter([converted[position] for position in range(len(jobs))])
         return [
             self._joined_context(
-                content, [next(results) for part in content if isinstance(part, MediaPart)]
+                content,
+                [next(results) for part in content if isinstance(part, MediaPart | AudioPart)],
             )
             for content, _ in messages
         ]
+
+    @staticmethod
+    async def _convert_audio(
+        speech: SpeechEngine, part: AudioPart, number: int, *, stopped: Callable[[], bool]
+    ) -> _ConvertedMedia:
+        heard = normalize_model_text(await speech.transcribe(part, stopped=stopped))
+        text = _SPOKEN_LABEL.sub(r"(\1)", heard)
+        return _ConvertedMedia(
+            media_type="audio",
+            ocr_sections=[],
+            description_sections=[],
+            converted_sections=[f"[Media {number} Transcript]\n{text}"],
+            forbidden_locators=[],
+        )
 
     async def _convert_media(
         self,
@@ -381,7 +434,7 @@ class PreRequestGate:
                 "workspace_failed",
                 "Temporary media workspace could not be created.",
             ) from None
-        processing_failure: GateFailureError | _ConversionStoppedError | None = None
+        processing_failure: GateFailureError | ConversionStoppedError | None = None
         media_ocr_sections: list[str] = []
         media_description_sections: list[str] = []
         media_converted_sections: list[str] = []
@@ -396,7 +449,7 @@ class PreRequestGate:
                         page.data,
                     )
                 if stopped():
-                    raise _ConversionStoppedError
+                    raise ConversionStoppedError
                 ocr_result = await self._ocr_backend.extract(
                     data=page.data,
                     mime_type=page.mime_type,
@@ -428,7 +481,7 @@ class PreRequestGate:
                     media_converted_sections.append(f"[{page_label} OCR]\n{ocr_text}")
                 if describe:
                     if stopped():
-                        raise _ConversionStoppedError
+                        raise ConversionStoppedError
                     vision_result = await self._vision_backend.describe(
                         data=page.data,
                         mime_type=page.mime_type,
@@ -449,7 +502,7 @@ class PreRequestGate:
                             "recognition_insufficient",
                             "Neither text nor a description was obtained.",
                         )
-        except (GateFailureError, _ConversionStoppedError) as failure:
+        except (GateFailureError, ConversionStoppedError) as failure:
             processing_failure = failure
         except Exception:
             processing_failure = GateFailureError(
@@ -478,7 +531,7 @@ class PreRequestGate:
         )
 
     def _joined_context(
-        self, content: Sequence[ContentPart], media: list[_ConvertedMedia]
+        self, content: Sequence[InputPart], media: list[_ConvertedMedia]
     ) -> ConvertedContext:
         text = self._join_text(content)
         ocr_sections = [section for item in media for section in item.ocr_sections]
@@ -511,7 +564,9 @@ class PreRequestGate:
                     forbidden_locators=forbidden_locators,
                     max_length=200_000,
                 ),
-                media_modalities=tuple(item.media_type for item in media),
+                media_modalities=tuple(
+                    item.media_type for item in media if item.media_type != "audio"
+                ),
             )
         except Exception:
             raise GateFailureError(
@@ -600,7 +655,9 @@ class PreRequestGate:
             ),
         )
 
-    def _blocked(self, request: PrepareForModelRequest, code: str, message: str) -> GateOutcome:
+    def _blocked(
+        self, request: PrepareForModelRequest, code: str, message: str, *, http_status: int = 400
+    ) -> GateOutcome:
         detection = detect_media(request.content)
         return GateOutcome(
             public=PrepareForModelResult(
@@ -615,8 +672,9 @@ class PreRequestGate:
                 error=SafeError(code=code, message=message),
             ),
             prepared=None,
+            http_status=http_status,
         )
 
     @staticmethod
-    def _join_text(content: Sequence[ContentPart]) -> str:
+    def _join_text(content: Sequence[InputPart]) -> str:
         return "\n".join(part.text for part in content if isinstance(part, TextPart)).strip()

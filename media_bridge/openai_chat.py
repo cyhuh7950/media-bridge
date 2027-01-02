@@ -6,7 +6,9 @@ import json
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, cast, get_args
+
+from media_bridge.audio_input import AudioFormat
 
 
 class ChatNormalizationError(ValueError):
@@ -266,6 +268,20 @@ def _user_content(value: object) -> list[dict[str, Any]]:
             if not isinstance(locator, str) or not locator:
                 raise _error("Chat image content is malformed.")
             parts.append({"type": "input_image", "image_url": locator})
+        elif item_type == "input_audio":
+            audio = raw.get("input_audio")
+            if (
+                set(raw) != {"type", "input_audio"}
+                or not isinstance(audio, dict)
+                or set(audio) != {"data", "format"}
+                or not isinstance(audio["data"], str)
+                or audio["format"] not in get_args(AudioFormat)
+            ):
+                raise _error("Chat audio needs base64 data and a supported format.")
+            parts.append({
+                "type": "input_audio",
+                "audio_url": f"data:audio/{audio['format']};base64,{audio['data']}",
+            })
         else:
             raise _error("Chat message content type is not supported.")
     return parts

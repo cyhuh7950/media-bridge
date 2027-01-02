@@ -50,6 +50,7 @@ services:
       MEDIA_BRIDGE_CONTROL_BIND_HOST: 0.0.0.0
       MEDIA_BRIDGE_CONTROL_PORT: "8081"
       MEDIA_BRIDGE_CONSOLE_STATIC_ROOT: /opt/media-bridge/web
+      MEDIA_BRIDGE_AUDIO_CLEANER_URL: http://media-bridge-audio:8090
     command:
       - python
       - /opt/media-bridge/deploy/scripts/migrate.py
@@ -60,7 +61,7 @@ services:
       - --apply
       - --start-control
     secrets: [control_database_url, control_security_pepper, snapshot_private_key]
-    networks: [database, product, egress]
+    networks: [database, product, egress, audio]
     volumes: [snapshots:/var/lib/media-bridge/snapshots]
     tmpfs: ["/tmp:rw,noexec,nosuid,size=64m,uid=10001,gid=10001"]
     depends_on:
@@ -90,12 +91,15 @@ services:
       MEDIA_BRIDGE_RECEIPT_SECRET_FILE: /run/secrets/receipt_secret
       MEDIA_BRIDGE_ASSET_ROOT: /var/lib/media-bridge/assets
       MEDIA_BRIDGE_DOWNSTREAM_RESPONSES_URL: ${MEDIA_BRIDGE_DOWNSTREAM_RESPONSES_URL:-https://localhost/v1/responses}
+      MEDIA_BRIDGE_AUDIO_CLEANER_URL: http://media-bridge-audio:8090
+      MEDIA_BRIDGE_SPEECH_TIMEOUT_SECONDS: ${MEDIA_BRIDGE_SPEECH_TIMEOUT_SECONDS:-30}
+      MEDIA_BRIDGE_TRANSCRIPT_REUSE_SECONDS: ${MEDIA_BRIDGE_TRANSCRIPT_REUSE_SECONDS:-1800}
     secrets:
       - control_database_url
       - snapshot_public_key
       - gateway_auth_pepper
       - receipt_secret
-    networks: [database, product, egress]
+    networks: [database, product, egress, audio]
     volumes:
       - snapshots:/var/lib/media-bridge/snapshots:ro
       - assets:/var/lib/media-bridge/assets
@@ -107,12 +111,41 @@ services:
       retries: 20
       start_period: 10s
 
+  # Opens untrusted recordings, so it gets no secrets, no storage and no way out.
+  media-bridge-audio:
+    <<: *runtime-security
+    image: ${MEDIA_BRIDGE_AUDIO_IMAGE:-media-bridge-audio:0.1.0}
+    build:
+      context: ..
+      dockerfile: deploy/images/audio/Dockerfile
+    environment:
+      MEDIA_BRIDGE_AUDIO_MAX_SECONDS: ${MEDIA_BRIDGE_AUDIO_MAX_SECONDS:-14400}
+      MEDIA_BRIDGE_AUDIO_WALL_SECONDS: ${MEDIA_BRIDGE_AUDIO_WALL_SECONDS:-20}
+      MEDIA_BRIDGE_AUDIO_PARALLEL: ${MEDIA_BRIDGE_AUDIO_PARALLEL:-2}
+    networks: [audio]
+    pids_limit: 128
+    mem_limit: 768m
+    # Equal to mem_limit: recordings are never swapped to disk.
+    memswap_limit: 768m
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=8m,uid=10001,gid=10001"]
+    healthcheck:
+      test: [CMD, python, /opt/media-bridge-audio/server.py, --health]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
 networks:
   database:
     internal: true
   product:
     internal: true
   egress: {}
+  audio:
+    internal: true
+    driver_opts:
+      # Internal networks can still reach ports of the host itself. Needs Docker 28 or later.
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
 
 volumes:
   database: {}

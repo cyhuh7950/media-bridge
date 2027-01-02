@@ -825,12 +825,10 @@ def build_gateway_app(
             return _error(str(error), "The requested public model is unavailable.", 404)
         except RuntimeError:
             return _error("gateway_unavailable", "Gateway is unavailable.", 503)
-        except ValueError:
-            return _error("invalid_request", "Chat Completions request is invalid.", 400)
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return _error("invalid_json", "Chat Completions request is not valid JSON.", 400)
         except ChatNormalizationError as error:
             return _error(error.code, error.safe_message, 400)
+        except ValueError:
+            return _error("invalid_request", "Chat Completions request is invalid.", 400)
         generation = current_generation.get()
         subject = current_subject.get()
         if generation is None or subject is None:

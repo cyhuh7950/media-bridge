@@ -33,8 +33,11 @@ def test_control_secrets_load_only_from_exact_environment_or_secret_files(
     console_root.mkdir()
     monkeypatch.setenv("MEDIA_BRIDGE_CONSOLE_STATIC_ROOT", str(console_root))
 
+    monkeypatch.setenv("MEDIA_BRIDGE_AUDIO_CLEANER_URL", "http://cleaner:8090")
+
     settings = ControlSettings.from_environment()
 
+    assert settings.audio_cleaner_url == "http://cleaner:8090"
     assert settings.database_url.startswith("postgresql+psycopg://")
     assert settings.snapshot_key_id == "test-key"
     assert settings.console_static_root == console_root

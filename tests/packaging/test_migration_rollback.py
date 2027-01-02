@@ -64,10 +64,32 @@ def test_supported_schemas_can_plan_upgrade_to_reasoning_head(current_revision: 
     assert applied == []
 
 
+@pytest.mark.parametrize(
+    "current_revision",
+    [
+        "0003_deployment_auth",
+        "0004_managed_provider_catalog",
+        "0005_routing_profiles",
+        "0006_provider_api_keys",
+        "0021_unlimited_budget_default",
+    ],
+)
+def test_older_schemas_can_reach_the_speech_head(current_revision: str) -> None:
+    applied: list[str] = []
+    result = migrate.run_migration(
+        current_revision=current_revision,
+        target_revision="0022_speech_usage",
+        apply=True,
+        upgrade=lambda target: applied.append(target),
+    )
+    assert result == "migration_applied"
+    assert applied == ["0022_speech_usage"]
+
+
 def test_deployment_migration_applies_and_verifies_current_head(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    revisions = iter(("0008_model_provider", "0021_unlimited_budget_default"))
+    revisions = iter(("0008_model_provider", "0022_speech_usage"))
     applied: list[str] = []
 
     class FakeConfig:
@@ -89,7 +111,7 @@ def test_deployment_migration_applies_and_verifies_current_head(
     )
 
     assert result == "migration_applied"
-    assert applied == ["0021_unlimited_budget_default"]
+    assert applied == ["0022_speech_usage"]
 
 
 def test_upgrade_requires_verified_backup_and_exact_version(tmp_path: Path) -> None:

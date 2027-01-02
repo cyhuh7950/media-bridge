@@ -898,3 +898,52 @@ async def test_missing_config_opens_initial_settings(tmp_path: Path) -> None:
     assert settings.status_code == 200
     assert settings.json()["textLlm"]["model"] == "solar-pro4"
     assert not config.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("earlier", [False, True])
+@pytest.mark.parametrize("route", ["/v1/chat/completions", "/v1/responses"])
+async def test_personal_edition_refuses_audio_instead_of_ignoring_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, route: str, earlier: bool
+) -> None:
+    monkeypatch.setenv("TEST_SOLAR_API_KEY", "synthetic")
+    sent: list[httpx.Request] = []
+
+    def solar_handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "답"}}]})
+
+    runtime = build_personal_runtime(
+        model="solar-pro4",
+        asset_root=tmp_path / "assets",
+        receipt_secret=b"r" * 32,
+        ocr_backend=FakeOcr(),
+        downstream_factory=lambda signer: SolarResponsesDownstream(
+            endpoint="https://api.example.test/v1/chat/completions",
+            model="solar-pro4",
+            receipt_signer=signer,
+            api_key_env="TEST_SOLAR_API_KEY",
+            transport=httpx.MockTransport(solar_handler),
+        ),
+    )
+    data = base64.b64encode(b"RIFF0000WAVEfmt ").decode()
+    chat = route.endswith("completions")
+    audio = (
+        {"type": "input_audio", "input_audio": {"data": data, "format": "wav"}}
+        if chat else {"type": "input_audio", "audio_url": f"data:audio/wav;base64,{data}"}
+    )
+    messages: list[dict[str, Any]] = [{"role": "user", "content": [audio]}]
+    if earlier:
+        messages.append({"role": "user", "content": "뭐라고 했어?"})
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=build_personal_app(runtime)),
+            base_url="http://127.0.0.1",
+        ) as client:
+            response = await client.post(
+                route, json={"model": "solar-pro4", "messages" if chat else "input": messages}
+            )
+    finally:
+        await runtime.close()
+    assert response.status_code == 400, response.text
+    assert sent == []

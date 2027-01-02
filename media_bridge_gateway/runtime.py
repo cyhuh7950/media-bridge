@@ -25,6 +25,7 @@ from media_bridge_gateway.contracts import (
     GatewayResult,
     ResponsesDownstream,
 )
+from media_bridge_gateway.routing import routing_profile_for
 from media_bridge_gateway.state import GatewayStateStore
 from media_bridge_gateway.transaction import GatewayTransaction
 
@@ -53,7 +54,6 @@ def _auto_model_for_snapshot(
 ) -> str | None:
     if not isinstance(providers, list):
         return None
-    profiles = routing_profiles if isinstance(routing_profiles, list) else []
     enabled_llm_ids = {
         provider.get("id")
         for provider in providers
@@ -70,25 +70,7 @@ def _auto_model_for_snapshot(
             continue
         provider_id = model.get("provider_id")
         provider_ids = {provider_id} if isinstance(provider_id, str) else set()
-        route_id = model.get("routing_profile_id")
-        if not isinstance(route_id, str):
-            default_route = next(
-                (
-                    route
-                    for route in profiles
-                    if isinstance(route, dict) and route.get("enabled") is not False
-                ),
-                None,
-            )
-            route_id = default_route.get("id") if isinstance(default_route, dict) else None
-        route = next(
-            (
-                candidate
-                for candidate in profiles
-                if isinstance(candidate, dict) and candidate.get("id") == route_id
-            ),
-            None,
-        )
+        route = routing_profile_for(model, routing_profiles)
         if isinstance(route, dict) and isinstance(route.get("llm_provider_ids"), list):
             provider_ids = {
                 provider_id

@@ -1,0 +1,10 @@
+# Only this image may install PyAV. Never add it to the shared requirements.lock: that list also
+# feeds the .deb and the npm runtime.
+#
+# Licence: PyAV itself is BSD-3-Clause, but its wheels bundle FFmpeg together with x264 and x265,
+# so the FFmpeg in this image counts as GPL. Running the image on our own servers is fine. Check
+# the GPL duties (licence text, source offer) before giving the image to anyone else.
+#
+# requirements.lock holds the PyPI sha256 of the two Linux wheels that the image can use:
+# av-19.2.0-cp312-abi3-manylinux_2_28_x86_64.whl and av-19.2.0-cp312-abi3-manylinux_2_28_aarch64.whl
+av==19.2.0

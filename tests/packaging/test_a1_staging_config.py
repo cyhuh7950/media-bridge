@@ -55,6 +55,7 @@ def test_a1_overlay_isolates_db_edge_and_mock_networks() -> None:
     rendered = _render()
     services = rendered["services"]
     assert set(services) == {
+        "media-bridge-audio",
         "media-bridge-control",
         "media-bridge-data",
         "media-bridge-db",

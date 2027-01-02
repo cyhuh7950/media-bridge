@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from media_bridge.audio_input import contains_audio_reference
 from media_bridge.backends import (
     AnalysisBackend,
     AnalysisResult,
@@ -44,6 +45,7 @@ from media_bridge_gateway.provider_selection import (
     ProviderSelectionError,
     select_provider,
 )
+from media_bridge_gateway.routing import model_for_target, routing_profile_for
 
 _RESPONSE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _TOOL_FIELDS = {"tools", "tool_choice", "parallel_tool_calls", "stream_options"}
@@ -422,6 +424,8 @@ def _verify_seal(sealed: SealedGatewayRequest, signer: GateReceiptSigner) -> Non
         raise DownstreamGuardError("downstream payload contains server-side state")
     if sealed.payload.get("conversation") is not None:
         raise DownstreamGuardError("downstream payload contains server-side conversation state")
+    if contains_audio_reference(sealed.payload):
+        raise DownstreamGuardError("downstream payload contains audio")
     if sealed.capability == "non_vision" and _contains_media_reference(sealed.payload):
         raise DownstreamGuardError("non-vision downstream payload contains media")
 
@@ -774,58 +778,22 @@ class ProviderResponsesDownstream:
 
     def _provider_for_target(self, target_id: str) -> dict[str, object]:
         assert self._snapshot is not None
-        registry = self._snapshot.get("registry")
-        models = registry.get("models") if isinstance(registry, Mapping) else None
         providers = self._snapshot.get("providers")
-        if not isinstance(models, list) or not isinstance(providers, list):
+        model = model_for_target(self._snapshot, target_id)
+        if model is None or not isinstance(providers, list):
             raise DownstreamError(
                 "model_provider_unavailable",
                 "No unique Provider is configured for the target model.",
             )
-        model_matches: list[Mapping[str, object]] = []
-        for item in models:
-            if not isinstance(item, Mapping):
-                continue
-            aliases = item.get("aliases", [])
-            if item.get("id") == target_id or (isinstance(aliases, list) and target_id in aliases):
-                model_matches.append(item)
-        if len(model_matches) != 1:
-            raise DownstreamError(
-                "model_provider_unavailable",
-                "No unique Provider is configured for the target model.",
-            )
-        model = model_matches[0]
-        routing_profile_id = model.get("routing_profile_id")
-        routing_profiles = self._snapshot.get("routing_profiles")
-        if not isinstance(routing_profile_id, str) and isinstance(routing_profiles, list):
-            default_profile = next(
-                (
-                    item
-                    for item in routing_profiles
-                    if isinstance(item, Mapping) and item.get("enabled") is not False
-                ),
-                None,
-            )
-            if isinstance(default_profile, Mapping):
-                routing_profile_id = default_profile.get("id")
-        provider_ids = {
-            item.get("provider_id")
-            for item in model_matches
-            if isinstance(item.get("provider_id"), str)
-        }
-        if isinstance(routing_profile_id, str) and isinstance(routing_profiles, list):
-            profile = next(
-                (
-                    item
-                    for item in routing_profiles
-                    if isinstance(item, Mapping) and item.get("id") == routing_profile_id
-                ),
-                None,
-            )
-            if isinstance(profile, Mapping) and isinstance(profile.get("llm_provider_ids"), list):
-                provider_ids = {
-                    item for item in profile["llm_provider_ids"] if isinstance(item, str)
-                }
+        profile = routing_profile_for(model, self._snapshot.get("routing_profiles"))
+        provider_id = model.get("provider_id")
+        provider_ids = {provider_id} if isinstance(provider_id, str) else set()
+        if profile is not None and isinstance(profile.get("llm_provider_ids"), list):
+            provider_ids = {
+                item
+                for item in cast(list[object], profile["llm_provider_ids"])
+                if isinstance(item, str)
+            }
         provider_matches = [
             item
             for item in providers
@@ -840,22 +808,13 @@ class ProviderResponsesDownstream:
                 "No unique Provider is configured for the target model.",
             )
         strategy = "priority"
-        if isinstance(routing_profile_id, str) and isinstance(routing_profiles, list):
-            profile = next(
-                (
-                    item
-                    for item in routing_profiles
-                    if isinstance(item, Mapping) and item.get("id") == routing_profile_id
-                ),
-                None,
-            )
-            if isinstance(profile, Mapping) and profile.get("strategy") in {
-                "priority",
-                "fallback",
-                "health",
-                "cost",
-            }:
-                strategy = cast(str, profile["strategy"])
+        if profile is not None and profile.get("strategy") in {
+            "priority",
+            "fallback",
+            "health",
+            "cost",
+        }:
+            strategy = cast(str, profile["strategy"])
         try:
             chosen = select_provider(
                 [

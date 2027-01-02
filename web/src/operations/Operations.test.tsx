@@ -533,3 +533,56 @@ it("registers a self-hosted speech engine that needs no key", async () => {
   expect(body).toMatchObject({ kind: "analysis", catalog_id: "custom-speech-compatible", protocol: "openai-audio-transcriptions", capabilities: ["audio"] });
   expect(body?.api_key).toBeUndefined();
 });
+
+it("sets and clears the longest audio of a speech engine only", async () => {
+  const bodies: Array<{ method: string; body?: Record<string, unknown> }> = [];
+  const speech = { id: "speech-1", name: "office-stt", alias: "office-stt", kind: "analysis", catalog_id: "custom-speech-compatible", protocol: "openai-audio-transcriptions", endpoint: "https://stt.example/v1", capabilities: ["audio"], max_audio_seconds: 60, enabled: true };
+  const reader = { ...speech, id: "reader-1", name: "reader", alias: "reader", catalog_id: "upstage-document-parse", protocol: "upstage-document-digitization", capabilities: ["ocr", "pdf"], max_audio_seconds: null };
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>((input, init) => {
+    const path = requestPath(input);
+    const method = init?.method ?? "GET";
+    if (path.startsWith("/admin/v1/provider-catalog?kind=")) return Promise.resolve(jsonResponse([{ provider_id: "custom-speech-compatible", display_name: "사용자 정의 STT (OpenAI 호환)", kind: "analysis", protocol: "openai-audio-transcriptions", capabilities: ["audio"], default_endpoint: null, secret_env: null, default_model_id: null }, { provider_id: "upstage-document-parse", display_name: "Upstage Document Parse", kind: "analysis", protocol: "upstage-document-digitization", capabilities: ["ocr", "pdf"], default_endpoint: null, secret_env: null, default_model_id: null }]));
+    if (method === "GET") return Promise.resolve(jsonResponse([speech, reader]));
+    bodies.push({ method, body: parseRequestBody(init?.body) });
+    return Promise.resolve(jsonResponse(speech, method === "POST" ? 201 : 200));
+  }));
+  const user = userEvent.setup();
+  const label = "최대 음성 길이(초, 선택)";
+
+  render(<ProvidersPage role="admin" csrfToken="csrf" />);
+  const edit = async (name: string) => {
+    const row = (await screen.findByRole("cell", { name })).closest("tr");
+    if (row === null) throw new Error("row is missing");
+    await user.click(within(row).getByRole("button", { name: "수정" }));
+  };
+  const save = async (button: string, count: number) => {
+    await user.click(screen.getByRole("button", { name: button }));
+    await waitFor(() => { expect(screen.queryByRole("dialog")).not.toBeInTheDocument(); });
+    expect(bodies).toHaveLength(count);
+    return bodies[count - 1]?.body;
+  };
+
+  await edit("office-stt");
+  expect(screen.getByLabelText(label)).toHaveValue(60);
+  await user.clear(screen.getByLabelText(label));
+  expect(screen.getByPlaceholderText("비워두면 길이 제한 없음")).toBeInTheDocument();
+  expect(await save("저장", 1)).toHaveProperty("max_audio_seconds", null);
+
+  await edit("reader");
+  expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
+  expect(await save("저장", 2)).not.toHaveProperty("max_audio_seconds");
+
+  const create = async () => {
+    await user.click(screen.getByRole("button", { name: "Provider 등록" }));
+    expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
+    await screen.findByRole("option", { name: "사용자 정의 STT (OpenAI 호환)" });
+    await user.selectOptions(screen.getByLabelText("Provider 선택"), "custom-speech-compatible");
+    await user.type(screen.getByLabelText("HTTPS endpoint"), "https://stt.example/v1");
+    expect(screen.getByLabelText(label)).toHaveValue(null);
+  };
+  await create();
+  expect(await save("등록", 3)).not.toHaveProperty("max_audio_seconds");
+  await create();
+  await user.type(screen.getByLabelText(label), "90");
+  expect(await save("등록", 4)).toHaveProperty("max_audio_seconds", 90);
+});

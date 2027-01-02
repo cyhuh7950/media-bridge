@@ -13,7 +13,9 @@ from uuid import UUID
 import pytest
 
 from media_bridge.backends import AnthropicVisionBackend
-from media_bridge.config_snapshot import SnapshotVerificationError
+from media_bridge.config_snapshot import SignedSnapshot, SnapshotVerificationError
+from media_bridge_control.configuration import ConfigurationService
+from media_bridge_control.models import Provider
 from media_bridge_control.snapshots import SnapshotSigner
 from media_bridge_gateway.entrypoints import (
     GatewayConfigurationError,
@@ -27,6 +29,8 @@ from tests.control.snapshot_helpers import private_key_pem, snapshot_body
 def _install_valid_gateway_environment(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    *,
+    speech: dict[str, Any] | None = None,
 ) -> Path:
     signer = SnapshotSigner(key_id="gateway-key", private_key_pem=private_key_pem())
     body = snapshot_body()
@@ -44,6 +48,11 @@ def _install_valid_gateway_environment(
         }
     )
     body["registry"]["models"][0]["provider_id"] = llm_provider_id
+    if speech is not None:
+        body["providers"].append(speech)
+        body["routing_profiles"] = [
+            {"id": "route", "enabled": True, "analysis_provider_ids": [speech["id"]]}
+        ]
     body["registry"]["models"][0]["aliases"] = ["public/text-alias"]
     snapshot = signer.sign(
         snapshot_id=UUID("00000000-0000-0000-0000-000000000001"),
@@ -288,6 +297,100 @@ def test_vision_key_is_withheld_after_the_provider_is_changed(
     with pytest.raises(ValueError, match="restart"):
         loader()
     asyncio.run(process.close())
+
+
+def _speech_row(**changes: Any) -> Provider:
+    values: dict[str, Any] = {
+        "id": UUID("00000000-0000-0000-0000-000000000077"),
+        "name": "office-stt",
+        "kind": "analysis",
+        "catalog_id": "custom-speech-compatible",
+        "endpoint": "https://stt.test/v1",
+        "protocol": "openai-audio-transcriptions",
+        "capabilities": ["audio"],
+        "secret_ref_kind": "db",
+        "secret_ref_identifier": "provider_api_key",
+        "encrypted_api_key": None,
+        "enabled": True,
+    }
+    return Provider(**{**values, **changes})
+
+
+@pytest.mark.parametrize(
+    ("published", "stored", "expected"),
+    [
+        ({}, {}, None),
+        ({"encrypted_api_key": "sealed"}, {"encrypted_api_key": "sealed"}, "db-decrypted-key"),
+        ({}, {"enabled": False}, ValueError),
+        ({}, {"endpoint": "https://elsewhere.test/v1"}, ValueError),
+        ({}, {"model_id": "other"}, ValueError),
+        ({}, {"protocol": "deepgram-listen"}, ValueError),
+        ({}, {"encrypted_api_key": "sealed"}, ValueError),
+        ({"encrypted_api_key": "sealed"}, {}, ValueError),
+        ({"secret_ref_kind": "env"}, {"secret_ref_kind": "env"}, ValueError),
+    ],
+    ids=["no-key", "key", "turned-off", "moved", "other-model", "other-protocol", "key-added",
+         "key-removed", "key-elsewhere"],
+)
+def test_speech_engine_must_match_what_was_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    published: dict[str, Any], stored: dict[str, Any], expected: Any,
+) -> None:
+    speech = ConfigurationService._provider(_speech_row(**published))
+    _install_valid_gateway_environment(tmp_path, monkeypatch, speech=speech)
+    process = build_gateway_process_from_environment()
+    session = process.database.session_value
+    monkeypatch.setattr(session, "get", lambda *_args: _speech_row(**stored))
+
+    engine = process.runtime.current().gate._speech_engine_for("vendor/text-model")
+    loader = engine._backend._backend._credential_loader
+    if expected is ValueError:
+        with pytest.raises(ValueError, match="provider"):
+            loader()
+    else:
+        assert loader() == expected
+    asyncio.run(process.close())
+
+
+def test_speech_settings_reach_the_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    speech = ConfigurationService._provider(_speech_row())
+    _install_valid_gateway_environment(tmp_path, monkeypatch, speech=speech)
+    monkeypatch.setenv("MEDIA_BRIDGE_AUDIO_CLEANER_URL", "http://cleaner:8090")
+    monkeypatch.setenv("MEDIA_BRIDGE_SPEECH_TIMEOUT_SECONDS", "12")
+    monkeypatch.setenv("MEDIA_BRIDGE_TRANSCRIPT_REUSE_SECONDS", "45")
+    process = build_gateway_process_from_environment()
+
+    gate = process.runtime.current().gate
+    engine = gate._speech_engine_for("vendor/text-model")
+    assert engine._cleaner._url == "http://cleaner:8090/clean"
+    assert (engine._timeout, engine._cache._ttl) == (12, 45)
+    # A publication replaces the gate; what was heard before stays usable.
+    published = Path(os.environ["MEDIA_BRIDGE_SNAPSHOT_PATH"]).read_text(encoding="utf-8")
+    snapshot = SignedSnapshot.model_validate_json(published)
+    renewed = process.runtime._generation_factory.build(snapshot).gate
+    assert renewed is not gate
+    assert renewed._speech_engine_for("vendor/text-model")._cache is engine._cache
+    asyncio.run(process.close())
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("MEDIA_BRIDGE_AUDIO_CLEANER_URL", "ftp://cleaner"),
+        ("MEDIA_BRIDGE_AUDIO_CLEANER_URL", "http://user:word@cleaner"),
+        ("MEDIA_BRIDGE_SPEECH_TIMEOUT_SECONDS", "0"),
+        ("MEDIA_BRIDGE_TRANSCRIPT_REUSE_SECONDS", "-1"),
+    ],
+)
+def test_unusable_speech_setting_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    _install_valid_gateway_environment(tmp_path, monkeypatch)
+    monkeypatch.setenv(name, value)
+    with pytest.raises(GatewayConfigurationError, match=name):
+        build_gateway_process_from_environment()
 
 
 @pytest.mark.parametrize(

@@ -71,6 +71,12 @@ selector, HMAC digest, scopes, expiry, revoked 정보만 들어간다. 원문은
   `RELEASED`로 적는다. 연결이 끊겨도 영수증을 만들고 쓰지 않은 예약을 바로 푼다. 같은 멱등
   키로는 다시 변환하지 않는다. 견적 없는 `prepare_for_model`은 같은 키로 기다리는 요청자가
   모두 떠났을 때만 멈춘다.
+- 음성은 user message의 `input_audio`로만 받는다. Chat은 `input_audio.data`와 `format`, Responses는
+  `audio_url` data URI다. `file_id`와 외부 URL은 거절한다. 모델 능력과 관계없이 라우팅의 STT 엔진이
+  글자로 바꾸며 `[Media N Transcript]`로 표시한다. 이미지와 번호를 함께 매긴다.
+- 음성은 먼저 `MEDIA_BRIDGE_AUDIO_CLEANER_URL`의 컨테이너가 다시 만든다. 이 주소가 없거나 응답하지
+  않으면 음성 요청만 `speech_failed`로 끝난다. 같은 접근 키가 다시 보낸 같은 음성은 메모리에 둔 글자를
+  쓴다. 요청에 `store: false`가 있으면 보관하지 않는다.
 - Vision passthrough도 exact active capability와 PDF verified flag를 요구한다.
 - `previous_response_id`는 Gateway가 성공 뒤 저장한 같은 credential·tenant의 sanitized
   state만 참조한다. 변환이 끝나 원본 media/reference가 0개인 state는 media-tainted가
@@ -117,6 +123,9 @@ selector, HMAC digest, scopes, expiry, revoked 정보만 들어간다. 원문은
   `MEDIA_BRIDGE_GATEWAY_PORT` 기본 `8001`
 - 동시 변환 수: `MEDIA_BRIDGE_PARALLEL_MEDIA` 기본 `4`, `1`~`16`. 요청 하나에 적용하며 모든
   변환 경로가 같이 쓴다. 공급자가 분당 한도로 거절(429)하면 낮춘다
+- 음성: `MEDIA_BRIDGE_AUDIO_CLEANER_URL`(내부망의 음성 정리 컨테이너),
+  `MEDIA_BRIDGE_SPEECH_TIMEOUT_SECONDS` 기본 `30`, `1`~`300`(요청 하나의 음성 전체),
+  `MEDIA_BRIDGE_TRANSCRIPT_REUSE_SECONDS` 기본 `1800`, `0`~`86400`(0이면 재사용하지 않음)
 
 snapshot, asset root는 absolute non-symlink path여야 한다. downstream URL은 HTTPS 또는
 loopback HTTP의 정확한 `/v1/responses` 경로만 허용하고 redirect와 proxy environment를

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from starlette.testclient import TestClient
 
 from media_bridge_control.api import build_control_app
 from media_bridge_control.configuration import ConfigurationError, ConfigurationService
+from media_bridge_control.models import ModelCapability, Policy
 from media_bridge_control.schemas import ProviderCreate, ProviderUpdate
 from media_bridge_control.secrets import GatewaySecretResolver
 from tests.control.p2b_helpers import StubGatewayClient, configured_control, sample_password
@@ -28,6 +30,10 @@ def test_registered_engine_hears_and_the_text_model_answers(
     sent: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "cleaner":
+            return httpx.Response(
+                200, content=b"fLaC clean", headers={"X-Audio-Milliseconds": "900"}
+            )
         sent.append(request)
         if request.url.host == "stt.example":
             return httpx.Response(200, json={"text": SPOKEN})
@@ -45,6 +51,7 @@ def test_registered_engine_hears_and_the_text_model_answers(
             allowed_host="control.test",
             gateway_client=StubGatewayClient(),
             secret_resolver=GatewaySecretResolver(),
+            audio_cleaner_url="http://cleaner:8090",
         ),
         base_url="https://control.test",
     )
@@ -93,7 +100,7 @@ def test_registered_engine_hears_and_the_text_model_answers(
         "media_type": "audio",
         "filename": "meeting.wav",
         "declared_mime": "audio/wav",
-        "media_base64": base64.b64encode(b"RIFF synthetic").decode(),
+        "media_base64": base64.b64encode(b"RIFF0000WAVE synthetic").decode(),
     }
 
     response = client.post("/admin/v1/test-lab/preview", headers=headers, json=payload)
@@ -148,4 +155,48 @@ def test_editing_a_speech_engine(migrated_postgres: str) -> None:
     assert edit(api_key="synthetic-office-key")["has_api_key"] is True
     assert edit(endpoint="https://other.example/v1")["has_api_key"] is False
     assert edit(endpoint="https://stt.example/v1", api_key="synthetic-new")["has_api_key"] is True
+    database.close()
+
+
+def test_longest_audio_is_set_kept_and_cleared(migrated_postgres: str) -> None:
+    database, control = configured_control(migrated_postgres)
+    service = ConfigurationService(database, control.security)
+    created = service.create_provider(
+        ProviderCreate.model_validate(
+            {
+                "name": "speech",
+                "kind": "analysis",
+                "catalog_id": "custom-speech-compatible",
+                "endpoint": "https://stt.example/v1",
+                "secret_ref": {"kind": "db", "identifier": "provider_api_key"},
+                "max_audio_seconds": 60,
+            }
+        )
+    )
+    assert created["max_audio_seconds"] == 60
+    # Nothing is published without a model and a policy.
+    with database.session() as session:
+        session.add(
+            ModelCapability(
+                model_id="text-model", input_modalities=["text"], reviewed_at=datetime.now(UTC)
+            )
+        )
+        session.add(Policy(name="policy", body={}))
+
+    def edit(**changes: Any) -> Any:
+        return service.update_provider(
+            UUID(created["id"]), ProviderUpdate.model_validate(changes)
+        )["max_audio_seconds"]
+
+    def published() -> Any:
+        with database.session() as session:
+            (provider,) = service._snapshot_body(session)["providers"]
+        return provider["max_audio_seconds"]
+
+    assert edit(name="renamed") == 60
+    assert published() == 60
+    assert service.list_providers()[0]["max_audio_seconds"] == 60
+    assert edit(max_audio_seconds=90) == 90
+    assert edit(max_audio_seconds=None) is None
+    assert published() is None
     database.close()

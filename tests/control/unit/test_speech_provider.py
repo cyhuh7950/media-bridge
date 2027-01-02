@@ -14,6 +14,7 @@ from media_bridge_control.configuration import ConfigurationError, Configuration
 from media_bridge_control.provider_catalog import get_provider_catalog
 from media_bridge_control.schemas import (
     ProviderCreate,
+    ProviderUpdate,
 )
 from media_bridge_control.schemas import (
     TestLabPreviewRequest as PreviewRequest,
@@ -69,6 +70,13 @@ def test_catalog_offers_general_speech_engines() -> None:
     # A company's own engine has no address we could know.
     assert entries["custom-speech-compatible"].default_endpoint is None
     assert entries["openai-speech"].default_model_id == "gpt-transcribe"
+    assert {name: entry.max_audio_bytes for name, entry in entries.items()} == {
+        "openai-speech": 25_000_000,
+        "groq-speech": 25_000_000,
+        "deepgram-speech": None,
+        "elevenlabs-speech": None,
+        "custom-speech-compatible": None,
+    }
 
 
 @pytest.mark.parametrize("catalog_id", SPEECH)
@@ -77,6 +85,35 @@ def test_speech_engine_can_be_registered(catalog_id: str) -> None:
 
     assert values["protocol"] == SPEECH[catalog_id]
     assert values["capabilities"] == ["audio"]
+    assert values["max_audio_seconds"] is None
+
+
+def test_longest_audio_is_kept_only_for_speech_engines() -> None:
+    def stored(**changes: Any) -> Any:
+        request = provider_request(max_audio_seconds=600, **changes)
+        return ConfigurationService._provider_values(request)["max_audio_seconds"]
+
+    assert stored() == 600
+    assert stored(catalog_id="upstage-document-parse") is None
+    assert stored(catalog_id="upstage-solar", kind="llm") is None
+
+
+@pytest.mark.parametrize("seconds", [0, -1, 86_401, 1.5, True, "60"])
+def test_longest_audio_has_to_be_a_sensible_number(seconds: Any) -> None:
+    with pytest.raises(ValidationError):
+        provider_request(max_audio_seconds=seconds)
+    with pytest.raises(ValidationError):
+        ProviderUpdate.model_validate({"max_audio_seconds": seconds})
+
+
+def test_only_the_longest_audio_can_be_cleared() -> None:
+    assert ProviderUpdate.model_validate({"max_audio_seconds": None}).model_fields_set == {
+        "max_audio_seconds"
+    }
+    with pytest.raises(ValidationError):
+        ProviderUpdate.model_validate({"max_audio_seconds": None, "name": None})
+    with pytest.raises(ValidationError):
+        ProviderUpdate.model_validate({})
 
 
 @pytest.mark.parametrize(
@@ -147,6 +184,7 @@ def engine(**changes: Any) -> Any:
             "protocol": "openai-audio-transcriptions",
             "capabilities": ["audio"],
             "model_id": None,
+            "max_audio_seconds": None,
             "catalog_id": "custom-speech-compatible",
             "encrypted_api_key": None,
             "secret_ref_kind": "db",
@@ -181,16 +219,62 @@ def test_disabled_speech_engine_is_skipped() -> None:
     assert Service._engine_for("audio", [engine(enabled=False), working]) is working
 
 
-async def extract(provider: Any, handler: Any) -> str:
+M4A = b"\0\0\0 ftypM4A synthetic audio"
+
+
+async def extract(
+    provider: Any,
+    handler: Any,
+    *,
+    data: bytes = M4A,
+    cleaner: httpx.Response | None = None,
+    url: str | None = "http://cleaner:8090",
+) -> str:
     unused: Any = None
     service = Service(
-        gateway_client=unused, database=unused, security=unused, secret_resolver=unused
+        gateway_client=unused, database=unused, security=unused, secret_resolver=unused,
+        audio_cleaner_url=url,
     )
     request = PreviewRequest.model_validate(preview_request())
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        return await service._extract(
-            client, provider, service._provider_key(provider), b"synthetic audio", request
+
+    def route(call: httpx.Request) -> httpx.Response:
+        if call.url.host != "cleaner":
+            reply: httpx.Response = handler(call)
+            return reply
+        return cleaner or httpx.Response(
+            200, content=b"fLaC only the sound", headers={"X-Audio-Milliseconds": "1500"}
         )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(route)) as client:
+        return await service._extract(
+            client, provider, service._provider_key(provider), data, request
+        )
+
+
+@pytest.mark.parametrize(
+    ("changes", "options", "code"),
+    [
+        ({}, {"url": None}, "audio_cleaner_unavailable"),
+        ({}, {"url": "ftp://cleaner"}, "audio_cleaner_unavailable"),
+        ({}, {"cleaner": httpx.Response(500)}, "audio_cleaner_unavailable"),
+        ({}, {"cleaner": httpx.Response(415)}, "unsupported_audio"),
+        ({}, {"data": b"%PDF not sound"}, "unsupported_audio"),
+        ({"max_audio_seconds": 1}, {}, "audio_too_long"),
+    ],
+)
+async def test_recording_that_cannot_be_cleaned_is_never_sent(
+    changes: dict[str, Any], options: dict[str, Any], code: str
+) -> None:
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json={"text": "회의록"})
+
+    with pytest.raises(LabError) as caught:
+        await extract(engine(**changes), handler, **options)
+
+    assert (caught.value.code, sent) == (code, [])
 
 
 async def test_keyless_engine_is_called_without_a_key() -> None:
@@ -202,7 +286,9 @@ async def test_keyless_engine_is_called_without_a_key() -> None:
 
     assert await extract(engine(), handler) == "회의록"
     assert "authorization" not in sent[0].headers
-    assert b"synthetic audio" in sent[0].content
+    # Only the rebuilt sound goes out, never the file that was uploaded.
+    assert b"only the sound" in sent[0].content
+    assert b"synthetic audio" not in sent[0].content
     # The name of the recording stays here.
     assert b"meeting" not in sent[0].content
 

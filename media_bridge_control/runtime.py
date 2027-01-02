@@ -73,6 +73,7 @@ def build_control_runtime(
         snapshot_publisher=publisher,
         gateway_client=gateway_client,
         secret_resolver=secret_resolver,
+        audio_cleaner_url=settings.audio_cleaner_url,
     )
     app = (
         build_console_app(admin_app=admin_app, static_root=settings.console_static_root)

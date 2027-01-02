@@ -24,6 +24,7 @@ from media_bridge.backends import (
     vision_output_limit,
 )
 from media_bridge.gate import current_media_position
+from media_bridge.speech import SpeechBackend, SpeechResult
 from media_bridge_control.db import Database
 from media_bridge_control.models import (
     BridgeAccountedRequest,
@@ -52,6 +53,22 @@ class ProviderRequestContext:
 current_provider_request: contextvars.ContextVar[ProviderRequestContext | None] = (
     contextvars.ContextVar("media_bridge_provider_request", default=None)
 )
+
+
+class QuantityLimitError(ValueError):
+    """More is asked for than the price covers, so the cost could pass the reserved amount."""
+
+
+_TOKENS = frozenset({"input_tokens", "output_tokens"})
+_STAGE_METRICS = {"OCR": frozenset({"pages"}), "STT": frozenset({"audio_seconds"})}
+
+# Engines do not all report the length of a recording, so the Bridge measures it itself.
+_METRIC_RECORDS = {
+    "pages": ("page", "PROVIDER_RECEIPT"),
+    "input_tokens": ("token", "PROVIDER_RECEIPT"),
+    "output_tokens": ("token", "PROVIDER_RECEIPT"),
+    "audio_seconds": ("second", "BRIDGE_MEASURED"),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,7 +104,7 @@ def exceeds_limit(budget: BridgeTenantBudget, amount_micros: int) -> bool:
 
 
 def is_priced(rates: list[BridgePriceRule], stage: str) -> bool:
-    expected = {"pages"} if stage == "OCR" else {"input_tokens", "output_tokens"}
+    expected = _STAGE_METRICS.get(stage, _TOKENS)
     return (
         len(rates) == len(expected)
         and {rate.metric for rate in rates} == expected
@@ -148,10 +165,12 @@ class ProviderAttemptWriter:
         data: bytes,
         *,
         position: int | None = None,
+        quantities: dict[str, int] | None = None,
     ) -> AttemptReservation:
         """Commit an attempt before invoking the backend. No DB lock spans provider I/O.
 
         ``position`` counts the images of the request from zero; a quoted request needs it.
+        ``quantities`` is what the call is already known to use, by metric.
         """
         with self._database.session() as session:
             budget = session.get(BridgeTenantBudget, context.tenant_id, with_for_update=True)
@@ -187,6 +206,10 @@ class ProviderAttemptWriter:
                 raise ValueError("provider conversion budget exceeded")
             if enforced and not priced:
                 raise ValueError("provider price is unavailable or ambiguous")
+            if enforced and any(
+                (quantities or {}).get(rate.metric, 0) > rate.max_quantity for rate in rates
+            ):
+                raise QuantityLimitError("quantity exceeds the priced maximum")
             reserved = 0
             expected_stage = None
             if budget is not None and priced:
@@ -299,7 +322,9 @@ class ProviderAttemptWriter:
                     )
         return AttemptReservation(attempt_id, output_limit)
 
-    def finish(self, attempt_id: UUID, result: OcrResult | VisionResult) -> str | None:
+    def finish(
+        self, attempt_id: UUID, result: OcrResult | VisionResult | SpeechResult
+    ) -> str | None:
         """Settle an attempt; the state is returned only when it may stop the request."""
         evidence = result.evidence
         with self._database.session() as session:
@@ -344,16 +369,17 @@ class ProviderAttemptWriter:
             else:
                 row.state = "CONFIRMED_FAILURE"
             for metric, value in evidence.metrics.items():
-                if metric not in {"pages", "input_tokens", "output_tokens"}:
+                if metric not in _METRIC_RECORDS:
                     raise ValueError("unexpected provider usage metric")
+                unit, source = _METRIC_RECORDS[metric]
                 session.add(
                     BridgeUsageEvent(
                         id=uuid4(),
                         attempt_id=attempt_id,
                         metric=metric,
-                        unit="page" if metric == "pages" else "token",
+                        unit=unit,
                         value=value,
-                        source="PROVIDER_RECEIPT",
+                        source=source,
                     )
                 )
             if allocation is not None and budget is not None:
@@ -495,4 +521,55 @@ class RecordedVisionBackend:
             return VisionResult(BackendStatus.FAILURE, error_code="accounting_unavailable")
         if state in {"HOLD", "OVER_CAP"}:
             return VisionResult(BackendStatus.FAILURE, error_code="accounting_unsettled")
+        return result
+
+
+class RecordedSpeechBackend:
+    def __init__(
+        self,
+        backend: SpeechBackend,
+        writer: ProviderAttemptWriter,
+        provider_id: str,
+        model_id: str | None,
+    ) -> None:
+        self._backend = backend
+        self._writer = writer
+        self._provider_id = provider_id
+        # An engine a company hosts itself often has one model and no name for it.
+        self._model_id = model_id or "unspecified"
+
+    async def transcribe(
+        self,
+        *,
+        data: bytes,
+        mime_type: str,
+        seconds: int | None = None,
+        deadline: float | None = None,
+    ) -> SpeechResult:
+        context = current_provider_request.get()
+        if context is None:
+            return SpeechResult(BackendStatus.FAILURE, error_code="accounting_context_missing")
+        if seconds is None:
+            return SpeechResult(BackendStatus.FAILURE, error_code="accounting_duration_missing")
+        try:
+            attempt = await asyncio.to_thread(
+                self._writer.start, context, "STT", self._provider_id, self._model_id, data,
+                position=current_media_position.get(),
+                quantities={"audio_seconds": seconds},
+            )
+        except QuantityLimitError:
+            return SpeechResult(BackendStatus.FAILURE, error_code="audio_too_long")
+        except Exception as error:
+            _log_accounting_failure(context, "STT", "start", error)
+            return SpeechResult(BackendStatus.FAILURE, error_code="accounting_unavailable")
+        result = await self._backend.transcribe(
+            data=data, mime_type=mime_type, seconds=seconds, deadline=deadline
+        )
+        try:
+            state = await asyncio.to_thread(self._writer.finish, attempt.attempt_id, result)
+        except Exception as error:
+            _log_accounting_failure(context, "STT", "finish", error)
+            return SpeechResult(BackendStatus.FAILURE, error_code="accounting_unavailable")
+        if state in {"HOLD", "OVER_CAP"}:
+            return SpeechResult(BackendStatus.FAILURE, error_code="accounting_unsettled")
         return result

@@ -23,6 +23,7 @@ export interface ProviderWriteRequest {
   protocol?: string;
   capabilities: string[];
   reasoning_effort?: ReasoningEffort;
+  max_audio_seconds?: number | null;
 }
 
 export interface Principal {

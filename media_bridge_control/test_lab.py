@@ -16,8 +16,10 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 from sqlalchemy import select
 
+from media_bridge.audio_cleaner import CLEAN_MIME, AudioCleaner, AudioCleanerError
+from media_bridge.audio_input import audio_format
 from media_bridge.backends import BackendStatus, image_without_metadata
-from media_bridge.speech import SpeechToTextBackend, is_speech_engine
+from media_bridge.speech import AUDIO_EXTENSIONS, SpeechToTextBackend, is_speech_engine
 from media_bridge_control.db import Database
 from media_bridge_control.gateway_client import GatewayClient, GatewayClientError
 from media_bridge_control.models import Provider, RoutingProfile
@@ -27,6 +29,8 @@ from media_bridge_control.secrets import GatewaySecretResolver, SecretResolution
 from media_bridge_control.security import SecurityContext
 
 logger = logging.getLogger(__name__)
+
+_AUDIO_CLEANING_SECONDS = 30.0
 
 
 class TestLabError(RuntimeError):
@@ -76,11 +80,13 @@ class TestLabService:
         database: Database,
         security: SecurityContext,
         secret_resolver: GatewaySecretResolver,
+        audio_cleaner_url: str | None = None,
     ) -> None:
         self._gateway = gateway_client
         self._database = database
         self._security = security
         self._secret_resolver = secret_resolver
+        self._audio_cleaner_url = audio_cleaner_url
 
     async def preview(self, request: TestLabPreviewRequest) -> dict[str, object]:
         data = self._decode(request.media_base64)
@@ -227,23 +233,51 @@ class TestLabService:
             return content.strip()
         raise ValueError("upstream_invalid_response")
 
-    @staticmethod
     async def _transcribe(
-        client: httpx.AsyncClient, provider: Provider, key: str | None, data: bytes, mime_type: str
+        self,
+        client: httpx.AsyncClient,
+        provider: Provider,
+        key: str | None,
+        data: bytes,
+        mime_type: str,
     ) -> str:
+        """Take the same way as the gateway, so a passing test means the real thing works."""
+
+        form = audio_format(data)
+        if form is None or form != AUDIO_EXTENSIONS.get(mime_type):
+            raise TestLabError("unsupported_audio")
+        if self._audio_cleaner_url is None:
+            raise TestLabError("audio_cleaner_unavailable")
+        try:
+            clean = await AudioCleaner(self._audio_cleaner_url, client).clean(
+                data, form, timeout=_AUDIO_CLEANING_SECONDS
+            )
+        except (AudioCleanerError, ValueError) as error:
+            unreadable = isinstance(error, AudioCleanerError) and error.code == "unsupported_audio"
+            raise TestLabError(
+                "unsupported_audio" if unreadable else "audio_cleaner_unavailable"
+            ) from error
         model = provider.model_id
-        if model is None and provider.catalog_id is not None:
+        max_bytes = None
+        if provider.catalog_id is not None:
             try:
-                model = get_provider_catalog_entry(provider.catalog_id).default_model_id
+                entry = get_provider_catalog_entry(provider.catalog_id)
+                model = model or entry.default_model_id
+                max_bytes = entry.max_audio_bytes
             except ProviderCatalogError:
-                model = None
+                pass
+        if (
+            provider.max_audio_seconds is not None
+            and clean.milliseconds > provider.max_audio_seconds * 1000
+        ) or (max_bytes is not None and len(clean.data) > max_bytes):
+            raise TestLabError("audio_too_long")
         result = await SpeechToTextBackend(
             protocol=provider.protocol or "",
             endpoint=provider.endpoint,
             model=model,
             credential_loader=None if key is None else lambda: key,
             client=client,
-        ).transcribe(data=data, mime_type=mime_type)
+        ).transcribe(data=clean.data, mime_type=CLEAN_MIME)
         if result.status is BackendStatus.NO_TEXT:
             raise TestLabError("speech_not_detected")
         if result.status is not BackendStatus.SUCCESS or result.text is None:
