@@ -116,6 +116,7 @@ class ConfigurationService:
                         "protocol": row.protocol,
                         "capabilities": set(row.capabilities or []),
                         "reasoning_effort": row.reasoning_effort or "provider_default",
+                        "max_audio_seconds": row.max_audio_seconds,
                         "secret_ref": {
                             "kind": row.secret_ref_kind,
                             "identifier": row.secret_ref_identifier,
@@ -194,6 +195,7 @@ class ConfigurationService:
             "protocol": protocol,
             "capabilities": sorted(capabilities),
             "reasoning_effort": None if effort == "provider_default" else effort,
+            "max_audio_seconds": request.max_audio_seconds if speech else None,
             "secret_ref_kind": "db" if request.api_key is not None else request.secret_ref.kind,
             "secret_ref_identifier": (
                 "provider_api_key"
@@ -234,6 +236,7 @@ class ConfigurationService:
             },
             "has_api_key": row.encrypted_api_key is not None,
             "reasoning_effort": row.reasoning_effort or "provider_default",
+            "max_audio_seconds": row.max_audio_seconds,
             "enabled": row.enabled,
             "updated_at": row.updated_at.isoformat() if row.updated_at else None,
             "updated_by": row.updated_by,

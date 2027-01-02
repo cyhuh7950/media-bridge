@@ -10,6 +10,9 @@ services:
     ports:
       - 127.0.0.1:${MEDIA_BRIDGE_TEST_CONTROL_PORT:-18081}:8081
     networks: [database, product, egress]
+  media-bridge-audio:
+    image: ${MEDIA_BRIDGE_TEST_AUDIO_IMAGE:-media-bridge-audio:test}
+    restart: "no"
   media-bridge-data:
     image: ${MEDIA_BRIDGE_TEST_DATA_IMAGE:-media-bridge-data:test}
     restart: "no"

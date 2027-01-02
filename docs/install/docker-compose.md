@@ -32,6 +32,10 @@ Secret은 DB 컨테이너 UID `999`, 애플리케이션 UID `10001`, mode `0400`
 4. client credential, exact model capability, fail-closed policy를 만들고 signed snapshot을 발행한다.
 5. 첫 snapshot 뒤 `media-bridge-data`를 기동한다. snapshot이 없거나 손상되면 ready가 되지 않는다.
 
+음성을 쓰려면 `media-bridge-audio`도 기동한다. 비밀값과 외부 통신이 없는 컨테이너이며 Data와 Control만 내부망으로 부른다. 이미지는 `deploy/images/audio/Dockerfile`로 만들고 `MEDIA_BRIDGE_AUDIO_IMAGE`로 지정한다. Docker 28 이상이 필요하다(컨테이너가 서버 자체의 포트에도 접속하지 못하게 막는 설정). 기동하지 않아도 글자·이미지·PDF는 처리된다. 처리 상한은 `MEDIA_BRIDGE_AUDIO_MAX_SECONDS`(기본 14,400초), `MEDIA_BRIDGE_AUDIO_WALL_SECONDS`(기본 20초), `MEDIA_BRIDGE_AUDIO_PARALLEL`(기본 2, 최대 4)로 바꾼다. FFmpeg(GPL 구성)가 들어 있어 이 이미지를 외부에 배포하기 전에는 사용 조건을 다시 확인한다.
+
+STT 엔진은 새 Data가 정상인 것을 확인한 뒤 라우팅에 넣고 발행한다. 음성을 모르는 이전 Data에 발행하면 이미지와 PDF 변환이 멈춘다.
+
 DB port는 publish하지 않는다. `deploy/compose.test.yaml`은 격리 시험 전용이며 운영에 사용하지 않는다.
 
 ## Gateway Solar 응답 시간 보완 후보 (2026-12-19)

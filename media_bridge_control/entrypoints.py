@@ -15,7 +15,7 @@ from media_bridge_control.gateway_client import HttpGatewayClient
 from media_bridge_control.runtime import build_control_runtime
 from media_bridge_control.settings import ControlSettings
 
-EXPECTED_MIGRATION_HEAD = "0021_unlimited_budget_default"
+EXPECTED_MIGRATION_HEAD = "0022_speech_usage"
 
 
 class MigrationStateError(RuntimeError):

@@ -24,6 +24,9 @@ function mediaType(file: File): "image" | "pdf" | "audio" {
 const SPEECH_ERRORS: Record<string, string> = {
   speech_provider_unavailable: "사용 중인 라우팅에 STT 엔진이 없습니다. Provider에 등록한 뒤 라우팅에서 선택하세요.",
   speech_not_detected: "음성에서 말소리를 찾지 못했습니다.",
+  unsupported_audio: "음성 파일을 읽을 수 없습니다. 파일이 깨졌거나 이름과 실제 형식이 다릅니다.",
+  audio_too_long: "음성이 이 STT 엔진에 정한 길이나 크기를 넘습니다.",
+  audio_cleaner_unavailable: "음성 정리 서버에 연결할 수 없어 시험하지 않았습니다. 음성 정리 컨테이너가 실행 중인지 확인하세요.",
   speech_engine_authentication: "STT 엔진이 API 키를 거절했습니다.",
   speech_engine_rate_limit: "STT 엔진의 사용 한도를 넘었습니다. 잠시 뒤 다시 시험하세요.",
   speech_engine_upstream_http: "STT 엔진이 요청을 거절했습니다. Provider의 주소와 모델, 음성 길이를 확인하세요.",

@@ -14,7 +14,7 @@ def test_packaging_files_do_not_embed_secret_values() -> None:
 
 
 def test_dockerfiles_never_accept_secret_build_args_or_env_values() -> None:
-    for service in ("data", "control"):
+    for service in ("data", "control", "audio"):
         source = (DEPLOY / "images" / service / "Dockerfile").read_text(encoding="utf-8")
         assert re.search(r"^(ARG|ENV) .*?(SECRET|TOKEN|PASSWORD|PRIVATE_KEY)", source, re.M) is None
 

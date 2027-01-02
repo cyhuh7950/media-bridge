@@ -2,7 +2,7 @@
 
 import re
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -73,10 +73,14 @@ class UserCreate(AdminStrictModel):
 
 
 class NonEmptyUpdate(AdminStrictModel):
+    # Fields that null clears; for every other field null is a mistake.
+    clearable: ClassVar[frozenset[str]] = frozenset()
+
     @model_validator(mode="after")
     def require_non_null_change(self) -> "NonEmptyUpdate":
         if not self.model_fields_set or any(
-            getattr(self, field_name) is None for field_name in self.model_fields_set
+            getattr(self, field_name) is None
+            for field_name in self.model_fields_set - self.clearable
         ):
             raise ValueError("update must contain non-null fields")
         return self
@@ -116,6 +120,9 @@ class SecretReference(AdminStrictModel):
         raise ValueError("secret reference identifier is invalid")
 
 
+MaxAudioSeconds = Annotated[int, Field(ge=1, le=86_400)]
+
+
 class ProviderCreate(AdminStrictModel):
     name: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")]
     alias: Annotated[
@@ -143,10 +150,13 @@ class ProviderCreate(AdminStrictModel):
     secret_ref: SecretReference
     api_key: Annotated[str, StringConstraints(min_length=1, max_length=4_096)] | None = None
     reasoning_effort: ReasoningEffort = "provider_default"
+    max_audio_seconds: MaxAudioSeconds | None = None
     enabled: bool = True
 
 
 class ProviderUpdate(NonEmptyUpdate):
+    clearable = frozenset({"max_audio_seconds"})
+
     name: Annotated[
         str,
         StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"),
@@ -179,6 +189,7 @@ class ProviderUpdate(NonEmptyUpdate):
     secret_ref: SecretReference | None = None
     api_key: Annotated[str, StringConstraints(min_length=1, max_length=4_096)] | None = None
     reasoning_effort: ReasoningEffort | None = None
+    max_audio_seconds: MaxAudioSeconds | None = None
     enabled: bool | None = None
 
 

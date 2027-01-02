@@ -136,6 +136,18 @@ it("sends a recording as audio and explains a missing speech engine", async () =
   expect(body.declared_mime).toBe("audio/mpeg");
 });
 
+it("says that the cleaning server is missing instead of blaming the recording", async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>((input) => requestUrl(input).endsWith("/models")
+    ? Promise.resolve(jsonResponse([]))
+    : Promise.resolve(new Response(JSON.stringify({ error: { code: "audio_cleaner_unavailable" } }), { status: 502, headers: { "content-type": "application/json" } }))));
+  render(<TestLabPage role="operator" csrfToken="csrf-value" />);
+  await user.type(screen.getByLabelText("질문"), "요약해 줘");
+  await user.upload(screen.getByLabelText(/질문에 첨부할 이미지/), recording());
+  submit(screen.getByRole("button", { name: "전체 파이프라인 시험" }));
+  expect(await screen.findByText(/음성 정리 서버에 연결할 수 없어/)).toBeInTheDocument();
+});
+
 it("does not send a recording through the external flow yet", async () => {
   const user = userEvent.setup();
   const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(jsonResponse([])));

@@ -48,18 +48,18 @@ def _raise(code: str, message: str) -> NoReturn:
 def _contains_media_reference(value: object) -> bool:
     if isinstance(value, str):
         lowered = value.lower()
-        return lowered.startswith("data:image/") or lowered.startswith(
-            "data:application/pdf"
-        )
+        return lowered.startswith(("data:image/", "data:application/pdf", "data:audio/"))
     if isinstance(value, list):
         return any(_contains_media_reference(item) for item in value)
     if not isinstance(value, dict):
         return False
     item = cast(dict[object, object], value)
     item_type = item.get("type")
-    if isinstance(item_type, str) and item_type in {"input_image", "input_file", "image_url"}:
+    if isinstance(item_type, str) and item_type in {
+        "input_image", "input_file", "image_url", "input_audio"
+    }:
         return True
-    for key in ("image_url", "file_data", "file_id", "file_url", "asset_id"):
+    for key in ("image_url", "file_data", "file_id", "file_url", "asset_id", "audio_url"):
         locator = item.get(key)
         if isinstance(locator, str) and locator:
             return True

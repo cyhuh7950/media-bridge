@@ -24,10 +24,15 @@ def test_gateway_timeout_candidate_is_scoped_to_data_service() -> None:
     assert 80 < 115 < 120
 
 
-def test_compose_has_three_isolated_services() -> None:
+def test_compose_has_four_isolated_services() -> None:
     config = _compose()
     services = config["services"]
-    assert set(services) == {"media-bridge-db", "media-bridge-control", "media-bridge-data"}
+    assert set(services) == {
+        "media-bridge-db",
+        "media-bridge-control",
+        "media-bridge-data",
+        "media-bridge-audio",
+    }
     assert "ports" not in services["media-bridge-db"]
     assert config["networks"]["database"]["internal"] is True
     assert set(services["media-bridge-db"]["networks"]) == {"database"}
@@ -35,12 +40,37 @@ def test_compose_has_three_isolated_services() -> None:
         "database",
         "product",
         "egress",
+        "audio",
     }
     assert set(services["media-bridge-control"]["networks"]) == {
         "database",
         "product",
         "egress",
+        "audio",
     }
+
+
+def test_audio_cleaner_has_no_secrets_storage_or_way_out() -> None:
+    config = _compose()
+    services = config["services"]
+    audio = services["media-bridge-audio"]
+    assert audio["networks"] == ["audio"]
+    network = config["networks"]["audio"]
+    assert network["internal"] is True
+    gateway_mode = network["driver_opts"]["com.docker.network.bridge.gateway_mode_ipv4"]
+    assert gateway_mode == "isolated"
+    assert not {"secrets", "volumes", "ports", "env_file", "depends_on", "extra_hosts"} & set(audio)
+    assert audio["image"].startswith("${MEDIA_BRIDGE_AUDIO_IMAGE:-")
+    assert audio["mem_limit"]
+    assert all(name.startswith("MEDIA_BRIDGE_AUDIO_") for name in audio["environment"])
+    for name in ("media-bridge-control", "media-bridge-data"):
+        service = services[name]
+        assert (
+            service["environment"]["MEDIA_BRIDGE_AUDIO_CLEANER_URL"]
+            == "http://media-bridge-audio:8090"
+        )
+        # Pictures and text must keep working without it.
+        assert "media-bridge-audio" not in service.get("depends_on", {})
 
 
 def test_control_publishes_a_configurable_host_port() -> None:
@@ -71,6 +101,7 @@ def test_compose_applies_runtime_confinement() -> None:
     ]
     assert "cap_add" not in services["media-bridge-control"]
     assert "cap_add" not in services["media-bridge-data"]
+    assert "cap_add" not in services["media-bridge-audio"]
 
 
 def test_snapshot_is_rw_for_control_and_ro_for_data() -> None:

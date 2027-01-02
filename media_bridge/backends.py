@@ -172,7 +172,7 @@ def _load_backend_secret(
 CREDENTIAL_WAIT_SECONDS = 15.0
 
 
-async def read_credential(loader: Callable[[], str]) -> str:
+async def read_credential[T](loader: Callable[[], T]) -> T:
     """Read a key without holding up other requests, and not for ever."""
 
     try:

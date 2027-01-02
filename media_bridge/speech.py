@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Protocol
 from urllib.parse import urlsplit
 
 import httpx
 
 from media_bridge.backends import (
     BackendStatus,
+    ProviderEvidence,
     SecretConfigurationError,
     _failure_code,
+    _provider_evidence,
     _validate_endpoint,
     read_credential,
 )
@@ -51,6 +55,30 @@ class SpeechResult:
     status: BackendStatus
     text: str | None = None
     error_code: str | None = None
+    # None means that nothing was sent, so nothing can have been charged.
+    evidence: ProviderEvidence | None = None
+
+
+def _evidence(response: httpx.Response | None, seconds: int | None) -> ProviderEvidence:
+    """Record the length the Bridge measured; engines rarely report what they charge."""
+
+    return replace(
+        _provider_evidence(response, None, {}),
+        metrics={} if seconds is None else {"audio_seconds": seconds},
+        expected_metrics=("audio_seconds",),
+    )
+
+
+class SpeechBackend(Protocol):
+    async def transcribe(
+        self,
+        *,
+        data: bytes,
+        mime_type: str,
+        seconds: int | None = None,
+        deadline: float | None = None,
+    ) -> SpeechResult:
+        """Return what was said. ``deadline`` is a time of the running event loop."""
 
 
 class SpeechToTextBackend:
@@ -62,7 +90,7 @@ class SpeechToTextBackend:
         protocol: str,
         endpoint: str,
         model: str | None,
-        credential_loader: Callable[[], str] | None,
+        credential_loader: Callable[[], str | None] | None,
         client: httpx.AsyncClient,
     ) -> None:
         if protocol not in SPEECH_PROTOCOLS:
@@ -78,43 +106,73 @@ class SpeechToTextBackend:
         self._credential_loader = credential_loader
         self._client = client
 
-    async def transcribe(self, *, data: bytes, mime_type: str) -> SpeechResult:
+    async def transcribe(
+        self,
+        *,
+        data: bytes,
+        mime_type: str,
+        seconds: int | None = None,
+        deadline: float | None = None,
+    ) -> SpeechResult:
         extension = AUDIO_EXTENSIONS.get(mime_type)
         if extension is None:
             return SpeechResult(BackendStatus.FAILURE, error_code="unsupported_audio")
         try:
-            # Engines inside a company often need no key.
-            key = (
-                None
-                if self._credential_loader is None
-                else await read_credential(self._credential_loader)
-            )
-            response = await self._client.send(
-                self._request(data, mime_type, f"audio.{extension}", key)
-            )
-            if not response.is_success:
-                return SpeechResult(BackendStatus.FAILURE, error_code=_failure_code(response))
-            text = self._text(response.json())
-        except (SecretConfigurationError, ValueError, KeyError, IndexError, TypeError) as error:
-            code = (
-                "configuration"
-                if isinstance(error, SecretConfigurationError)
-                else "invalid_response"
-            )
-            return SpeechResult(BackendStatus.FAILURE, error_code=code)
-        except httpx.TimeoutException:
+            async with asyncio.timeout_at(deadline):
+                # Engines inside a company often need no key.
+                key = (
+                    None
+                    if self._credential_loader is None
+                    else await read_credential(self._credential_loader)
+                )
+            # Fails for a key that cannot be written in a header.
+            request = self._request(data, mime_type, f"audio.{extension}", key)
+        except TimeoutError:
             return SpeechResult(BackendStatus.FAILURE, error_code="timeout")
+        except (SecretConfigurationError, ValueError):
+            return SpeechResult(BackendStatus.FAILURE, error_code="configuration")
+        if deadline is not None:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                return SpeechResult(BackendStatus.FAILURE, error_code="timeout")
+            # The engine may think for the whole time left, not only the client's default.
+            request.extensions["timeout"] = httpx.Timeout(remaining).as_dict()
+        try:
+            async with asyncio.timeout_at(deadline):
+                response = await self._client.send(request)
+        except (httpx.TimeoutException, TimeoutError):
+            return SpeechResult(
+                BackendStatus.FAILURE, error_code="timeout", evidence=_evidence(None, None)
+            )
         except httpx.HTTPError:
-            return SpeechResult(BackendStatus.FAILURE, error_code="network")
+            return SpeechResult(
+                BackendStatus.FAILURE, error_code="network", evidence=_evidence(None, None)
+            )
+        if not response.is_success:
+            # A refused request costs nothing. Any other failure may have been charged.
+            refused = 400 <= response.status_code < 500 and response.status_code != 408
+            return SpeechResult(
+                BackendStatus.FAILURE,
+                error_code=_failure_code(response),
+                evidence=_evidence(response, 0 if refused else None),
+            )
+        evidence = _evidence(response, seconds)
+        try:
+            text = self._text(response.json())
+        except (ValueError, KeyError, IndexError, TypeError):
+            return SpeechResult(
+                BackendStatus.FAILURE, error_code="invalid_response", evidence=evidence
+            )
         if not text:
-            return SpeechResult(BackendStatus.NO_TEXT)
-        return SpeechResult(BackendStatus.SUCCESS, text=text)
+            return SpeechResult(BackendStatus.NO_TEXT, evidence=evidence)
+        return SpeechResult(BackendStatus.SUCCESS, text=text, evidence=evidence)
 
     def _request(
         self, data: bytes, mime_type: str, filename: str, key: str | None
     ) -> httpx.Request:
         if self._protocol == DEEPGRAM_PROTOCOL:
-            params = {"detect_language": "true"}
+            # Unless told otherwise, Deepgram keeps recordings to improve its models.
+            params = {"detect_language": "true", "mip_opt_out": "true"}
             if self._model:
                 params["model"] = self._model
             headers = {"Content-Type": mime_type}

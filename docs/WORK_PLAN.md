@@ -177,7 +177,21 @@
 
 **배포·복귀:** 신산님 승인 뒤 Control과 Data를 교체한다. DB 변경은 없고 직전 이미지로 되돌린다. STT 엔진을 등록한 뒤 이전 Data로 되돌리면 STT가 들어간 경로에서 이미지 견적이 끊길 수 있으므로, 먼저 STT를 라우팅에서 빼고 다시 발행한다.
 
-**제외:** 외부 API의 음성 입력, 음성 길이 정산, 긴 녹음, 음성 파일의 부가 정보 제거(DESIGN §4.5 다음 범위).
+**제외:** 외부 API의 음성 입력, 음성 길이 정산, 긴 녹음, 음성 파일의 부가 정보 제거(MB-STT-2에서 일부 처리).
+
+### MB-STT-2: 외부 프로그램의 음성 입력
+
+**설계 추적:** DESIGN §4.6, `docs/superpowers/specs/2027-01-02-external-audio-input-design.md`의 0단계와 1단계. 세부 순서는 `docs/superpowers/plans/2027-01-02-external-audio-input.md`.
+
+**수정 대상:** `media_bridge/audio_input.py`·`audio_cleaner.py`(신규), `gate.py`, `speech.py`, `openai_chat.py`, `openai_responses.py`, `media_bridge_gateway/routing.py`·`speech_route.py`(신규), `transaction.py`, `entrypoints.py`, `provider_accounting.py`, `deploy/images/audio/`(신규), `deploy/compose.yaml`, `migrations/versions/0022_speech_usage.py`, Control의 Provider·테스트 랩, 개인용 설치판의 입력 검사, 문서
+
+**수용 기준:** 두 대화 API에 보낸 음성이 글자로 바뀌어 답변 모델에 전달되고 음성 원본은 가지 않는다. 엔진에는 정리한 소리만 가며 파일 이름과 부가 정보는 가지 않는다. 음성이 실패하면 모델 호출이 0건이고 음성을 빼고 답하지 않는다. 같은 음성은 같은 접근 키 안에서만 재사용한다. 정리 컨테이너는 외부로 통신하지 못한다. 기존 이미지·PDF·Eoul 시험에 새 실패가 없고 `/mcp`·`/mcp/v2`·`/v1/prepare`의 형식이 그대로다.
+
+**시험:** `tests/gateway/integration/test_audio_input.py`, `tests/gateway/unit/test_speech_route.py`, `tests/audio_cleaner/`, `tests/control/integration/test_speech_usage.py`, `tests/packaging/`, 화면 시험, 전체 시험. 실제 엔진 시험은 ysna 서버의 STT 엔진과 모의 답변 모델로 한다. 공통 환경에는 PyAV가 없어 실제 파일을 푸는 `tests/audio_cleaner/test_clean.py`가 건너뛰어진다. 음성 정리를 바꾸면 `deploy/images/audio/requirements.in`, pytest, httpx를 설치한 별도 가상환경에서 `MEDIA_BRIDGE_REQUIRE_PYAV=1`로 `tests/audio_cleaner`를 반드시 실행하고 결과를 따로 적는다.
+
+**배포·복귀:** 신산님 승인 뒤 음성 정리 컨테이너 → DB 0022와 Control → Data 순서로 바꾸고, 새 Data를 확인한 뒤에만 STT 엔진을 라우팅에 넣어 발행한다. 되돌릴 때는 STT를 라우팅에서 빼고 발행한 뒤 Data를 직전 이미지로 바꾼다. STT 사용 기록이 생긴 뒤에는 DB를 0021로 내릴 수 없으므로 0022를 아는 Control을 유지한다.
+
+**제외:** 긴 녹음의 접수·조회, Eoul 견적·정산, ysna 엔진용 프록시 변경, 유료 시험.
 
 ## 4. 통합·branch·checkpoint
 
@@ -197,3 +211,4 @@
 | --- | --- | --- | --- |
 | 2026-09-18 | 초안 작성 | 설치형과 차별되는 배포형 운영 범위 확정 | 검토중 |
 | 2027-01-02 | MB-STT-1 추가 | 제품 정의를 "글자만 다루는 모델 앞에 엔진을 넣는 틀"로 바로잡고 STT 엔진 등록부터 개발 | 신산님 지시 |
+| 2027-01-02 | MB-STT-2 추가 | 외부 프로그램이 보낸 음성을 STT 엔진을 거쳐 답변 모델에 전달 | 신산님 승인(0·1단계 코드 작성) |

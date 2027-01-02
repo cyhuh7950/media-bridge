@@ -100,6 +100,7 @@ def build_control_app(
     gateway_client: GatewayClient | None = None,
     secret_resolver: GatewaySecretResolver | None = None,
     action_rate_limiter: AdminActionRateLimiter | None = None,
+    audio_cleaner_url: str | None = None,
 ) -> Starlette:
     configuration = ConfigurationService(service.database, service.security)
     connections = ConnectionService(service.database)
@@ -118,6 +119,7 @@ def build_control_app(
         database=service.database,
         security=service.security,
         secret_resolver=resolver,
+        audio_cleaner_url=audio_cleaner_url,
     )
     action_limiter = action_rate_limiter or AdminActionRateLimiter()
 
@@ -1008,6 +1010,8 @@ def build_control_app(
                 "routing_provider_unavailable",
                 "speech_not_detected",
                 "speech_provider_unavailable",
+                "unsupported_audio",
+                "audio_too_long",
             }:
                 status = 400
             return _error(error.code, status)

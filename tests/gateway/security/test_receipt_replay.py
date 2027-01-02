@@ -12,7 +12,7 @@ from media_bridge_gateway.normalizer import digest_gateway_payload
 def _sealed(
     *,
     signer: GateReceiptSigner,
-    payload: dict[str, str],
+    payload: dict[str, object],
     nonce: str,
 ) -> SealedGatewayRequest:
     binding = ReceiptBinding(
@@ -102,4 +102,43 @@ async def test_identical_requests_in_same_second_use_distinct_signed_nonces(
     assert first_response.response_id == "resp_1"
     assert second_response.response_id == "resp_2"
     assert calls == 2
+    await downstream.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "part",
+    [
+        {"type": "input_audio", "audio_url": "data:audio/wav;base64,UklGRg=="},
+        {"type": "input_audio", "input_audio": {"data": "UklGRg==", "format": "wav"}},
+        {"audio_url": "https://files.test/a.wav"},
+        {"input_audio": {"data": "UklGRg=="}},
+        {"type": "input_text", "text": "data:audio/wav;base64,UklGRg=="},
+    ],
+)
+async def test_sealed_request_never_carries_a_recording(
+    monkeypatch: pytest.MonkeyPatch, part: dict[str, object]
+) -> None:
+    monkeypatch.setenv("TEST_DOWNSTREAM_KEY", "downstream-secret")
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json={"id": "resp", "output": []})
+
+    signer = GateReceiptSigner(secret=b"r" * 32, clock=lambda: 100.0)
+    payload: dict[str, object] = {
+        "model": "text-model", "input": [{"role": "user", "content": [part]}]
+    }
+    downstream = GuardedResponsesDownstream(
+        endpoint="http://127.0.0.1:20128/v1/responses",
+        receipt_signer=signer,
+        api_key_env="TEST_DOWNSTREAM_KEY",
+        api_key_file_env=None,
+        transport=httpx.MockTransport(handler),
+        replay_clock=lambda: 100.0,
+    )
+    with pytest.raises(DownstreamGuardError, match="audio"):
+        await downstream.invoke(_sealed(signer=signer, payload=payload, nonce="nonce-audio-0001"))
+    assert sent == []
     await downstream.close()

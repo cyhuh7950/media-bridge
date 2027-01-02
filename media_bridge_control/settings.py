@@ -62,6 +62,7 @@ class ControlSettings:
     allowed_host: str
     allow_insecure_http: bool = False
     console_static_root: Path | None = None
+    audio_cleaner_url: str | None = None
     smtp_host: str | None = None
     smtp_port: int = 587
     smtp_sender: str | None = None
@@ -144,6 +145,9 @@ class ControlSettings:
             allowed_host=host,
             allow_insecure_http=allow_insecure_http,
             console_static_root=console_static_root,
+            audio_cleaner_url=(
+                os.environ.get("MEDIA_BRIDGE_AUDIO_CLEANER_URL", "").strip() or None
+            ),
             smtp_host=smtp_host,
             smtp_port=smtp_port,
             smtp_sender=smtp_sender,

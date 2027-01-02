@@ -36,6 +36,7 @@ export function ProvidersPage({ role, csrfToken }: OperationsProps) {
   const [capabilities, setCapabilities] = useState<string[]>([]);
   const [endpoint, setEndpoint] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [maxAudioSeconds, setMaxAudioSeconds] = useState("");
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>("provider_default");
   const [reasoningOptionsResult, setReasoningOptionsResult] = useState<{
     query: string;
@@ -81,12 +82,12 @@ export function ProvidersPage({ role, csrfToken }: OperationsProps) {
   }
 
   function openCreate() {
-    setEditingId(null); setDialogMode("create"); setName(""); setAlias(""); setKind("analysis"); setCatalogId(""); setModelId(""); setProtocol(""); setCapabilities([]); setEndpoint(""); setApiKey(""); setReasoningEffort("provider_default"); setSaveFailed(false);
+    setEditingId(null); setDialogMode("create"); setName(""); setAlias(""); setKind("analysis"); setCatalogId(""); setModelId(""); setProtocol(""); setCapabilities([]); setEndpoint(""); setApiKey(""); setMaxAudioSeconds(""); setReasoningEffort("provider_default"); setSaveFailed(false);
   }
 
   function openEdit(item: Record<string, unknown>) {
     const savedModel = typeof item.model_id === "string" ? item.model_id : "";
-    setEditingId(textField(item, "id")); setDialogMode("edit"); setName(textField(item, "name")); setAlias(textField(item, "alias").toLowerCase()); setKind(textField(item, "kind") === "llm" ? "llm" : "analysis"); setCatalogId(textField(item, "catalog_id")); setModelId(savedModel); setProtocol(textField(item, "protocol")); setCapabilities(Array.isArray(item.capabilities) ? item.capabilities.filter((value): value is string => typeof value === "string") : []); setEndpoint(textField(item, "endpoint")); setReasoningEffort(asReasoningEffort(item.reasoning_effort)); setApiKey(""); setSaveFailed(false);
+    setEditingId(textField(item, "id")); setDialogMode("edit"); setName(textField(item, "name")); setAlias(textField(item, "alias").toLowerCase()); setKind(textField(item, "kind") === "llm" ? "llm" : "analysis"); setCatalogId(textField(item, "catalog_id")); setModelId(savedModel); setProtocol(textField(item, "protocol")); setCapabilities(Array.isArray(item.capabilities) ? item.capabilities.filter((value): value is string => typeof value === "string") : []); setEndpoint(textField(item, "endpoint")); setReasoningEffort(asReasoningEffort(item.reasoning_effort)); setApiKey(""); setMaxAudioSeconds(typeof item.max_audio_seconds === "number" ? String(item.max_audio_seconds) : ""); setSaveFailed(false);
   }
 
   async function submit(event: SyntheticEvent<HTMLFormElement>) {
@@ -96,6 +97,7 @@ export function ProvidersPage({ role, csrfToken }: OperationsProps) {
     try {
       if (reasoningOptionsLoading || unsupportedReasoningEffort) return;
       const body: ProviderWriteRequest & Record<string, unknown> = { name, alias: alias.trim().toLowerCase() || undefined, kind, catalog_id: catalogId && catalogId !== "__custom__" ? catalogId : undefined, model_id: modelId || undefined, endpoint, protocol: protocol || undefined, capabilities, reasoning_effort: kind === "llm" ? reasoningEffort : undefined, secret_ref: { kind: "db", identifier: "provider_api_key" }, api_key: apiKey || undefined, enabled: true };
+      if (isSpeech(capabilities)) body.max_audio_seconds = maxAudioSeconds ? Number(maxAudioSeconds) : dialogMode === "edit" ? null : undefined;
       if (dialogMode === "edit" && editingId) await adminRequest(`/providers/${editingId}`, { method: "PATCH", csrfToken, body });
       else await adminRequest("/providers", { method: "POST", csrfToken, body });
       closeDialog(); await reload();
@@ -132,6 +134,7 @@ export function ProvidersPage({ role, csrfToken }: OperationsProps) {
         <label htmlFor="provider-operation-alias">Provider 약어</label><input id="provider-operation-alias" value={alias} onChange={(event) => { setAlias(event.target.value.toLowerCase()); }} placeholder="자동 생성되며 수정할 수 있습니다" required />
         <label htmlFor="provider-operation-model">기준 모델 (선택)</label><input id="provider-operation-model" value={modelId} onChange={(event) => { setModelId(event.target.value); }} placeholder="비워두면 Provider 기준 모델 사용" />
         {kind === "llm" && catalogId && protocol && modelId.trim() ? <><label htmlFor="provider-operation-reasoning">추론 등급</label><select id="provider-operation-reasoning" value={reasoningEffort} onChange={(event) => { setReasoningEffort(asReasoningEffort(event.target.value)); }} disabled={reasoningOptionsLoading}><option value="provider_default">Provider 기본값</option>{reasoningOptions.filter((value) => value !== "provider_default").map((value) => <option key={value} value={value}>{value}</option>)}{unsupportedReasoningEffort ? <option value={reasoningEffort}>현재 저장값 · 미지원 ({reasoningEffort})</option> : null}</select>{unsupportedReasoningEffort ? <p role="alert">현재 저장된 추론 등급은 이 모델에서 지원되지 않습니다. 지원 등급이나 Provider 기본값을 선택해야 합니다.</p> : null}</> : null}
+        {isSpeech(capabilities) ? <><label htmlFor="provider-operation-max-audio">최대 음성 길이(초, 선택)</label><input id="provider-operation-max-audio" type="number" min="1" max="86400" value={maxAudioSeconds} onChange={(event) => { setMaxAudioSeconds(event.target.value); }} placeholder="비워두면 길이 제한 없음" /></> : null}
         <label htmlFor="provider-operation-endpoint">HTTPS endpoint</label><input id="provider-operation-endpoint" type="url" value={endpoint} onChange={(event) => { setEndpoint(event.target.value); }} required />
         <label htmlFor="provider-operation-api-key">Provider API 키 {dialogMode === "edit" ? "(변경 시 입력)" : "(선택)"}</label><input id="provider-operation-api-key" type="password" value={apiKey} onChange={(event) => { setApiKey(event.target.value); }} autoComplete="new-password" />
         {saveFailed ? <p role="alert">Provider를 저장할 수 없습니다.</p> : null}<div className="inline-actions"><button type="submit" disabled={reasoningOptionsLoading || unsupportedReasoningEffort}>{dialogMode === "create" ? "등록" : "저장"}</button><button type="button" className="secondary-button" onClick={closeDialog}>취소</button></div>

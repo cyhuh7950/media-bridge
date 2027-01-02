@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import secrets
 from collections.abc import AsyncIterator, Callable
 from contextlib import suppress
 from typing import Any, cast
 
+from media_bridge.audio_input import AudioPart
 from media_bridge.capabilities import CapabilityState
 from media_bridge.contracts import (
     Base64Source,
@@ -48,6 +50,7 @@ from media_bridge_gateway.normalizer import (
     digest_gateway_payload,
     normalize_responses_request,
 )
+from media_bridge_gateway.speech_route import SpeechRequest, current_speech_request
 from media_bridge_gateway.state import (
     GatewayStateError,
     GatewayStateStore,
@@ -130,7 +133,7 @@ def _build_downstream_payload(
                 "role": "user",
                 "content": [{"type": "input_text", "text": text}],
             }
-        if any(isinstance(part, MediaPart) for part in normalized.request.content):
+        if any(isinstance(part, MediaPart | AudioPart) for part in normalized.request.content):
             current_index = max(
                 index for index, item in enumerate(items)
                 if isinstance(item, dict) and item.get("role") == "user"
@@ -222,6 +225,11 @@ class GatewayTransaction:
         if state_policy_failure is not None:
             return state_policy_failure
 
+        keep = isinstance(payload, dict) and payload.get("store") is not False
+        current_speech_request.set(SpeechRequest(
+            started=asyncio.get_running_loop().time(),
+            owner=(tenant_id, subject.credential_selector) if keep else None,
+        ))
         outcome = await self._gate.prepare_for_model(normalized.request, tenant_id=tenant_id)
         if outcome.prepared is None:
             gate_error = outcome.public.error or SafeError(
@@ -232,6 +240,7 @@ class GatewayTransaction:
                 gate_error.code,
                 gate_error.message,
                 gate_result=outcome.public,
+                http_status=outcome.http_status,
             )
 
         prepared = outcome.prepared
@@ -241,11 +250,14 @@ class GatewayTransaction:
             contexts = await self._gate.extract_contexts(
                 [(message.content, message.conversion_profile) for message in earlier],
                 tenant_id=tenant_id,
+                target_id=normalized.request.target.registry_id,
             )
             for message, context in zip(earlier, contexts, strict=True):
                 earlier_texts[message.index] = context.structured_context
         except GateFailureError as failure:
-            return _blocked(failure.code, failure.safe_message)
+            return _blocked(
+                failure.code, failure.safe_message, http_status=failure.http_status
+            )
         except Exception:
             return _blocked("preprocessing_failed", "Media preprocessing failed safely.")
 

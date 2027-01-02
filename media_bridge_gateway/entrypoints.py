@@ -6,9 +6,11 @@ import asyncio
 import base64
 import binascii
 import os
+from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import httpx
@@ -20,6 +22,7 @@ from starlette.types import ASGIApp
 
 from media_bridge.acquisition import MediaAcquirer
 from media_bridge.assets import AssetStore
+from media_bridge.audio_cleaner import AudioCleaner
 from media_bridge.backends import (
     AnalysisBackend,
     AnthropicVisionBackend,
@@ -38,8 +41,9 @@ from media_bridge.pdf_pipeline import PdfiumPageRenderer
 from media_bridge.preparation_v2 import v2_settings_from_environment
 from media_bridge.receipts import GateReceiptSigner
 from media_bridge.runtime_snapshot import capability_registry_from_snapshot
-from media_bridge.speech import is_speech_engine
+from media_bridge.speech import SpeechBackend, SpeechToTextBackend, is_speech_engine
 from media_bridge_control.audit import OperationalEventWriter
+from media_bridge_control.configuration import ConfigurationService
 from media_bridge_control.db import Database
 from media_bridge_control.models import Provider
 from media_bridge_control.security import SecurityContext
@@ -51,6 +55,7 @@ from media_bridge_gateway.events import BackgroundEventWriter, PersistentGateway
 from media_bridge_gateway.provider_accounting import (
     ProviderAttemptWriter,
     RecordedOcrBackend,
+    RecordedSpeechBackend,
     RecordedVisionBackend,
 )
 from media_bridge_gateway.rate_limit import CredentialRouteRateLimiter
@@ -59,6 +64,7 @@ from media_bridge_gateway.runtime import (
     SnapshotFileReloader,
     VerifiedSnapshotRuntime,
 )
+from media_bridge_gateway.speech_route import TranscriptCache, speech_engines
 from media_bridge_gateway.state import GatewayStateStore
 
 
@@ -220,6 +226,13 @@ def build_gateway_process_from_environment() -> GatewayProcess:
         parallel_media = _integer(
             "MEDIA_BRIDGE_PARALLEL_MEDIA", DEFAULT_PARALLEL_MEDIA, minimum=1, maximum=16
         )
+        speech_timeout = _integer(
+            "MEDIA_BRIDGE_SPEECH_TIMEOUT_SECONDS", 30, minimum=1, maximum=300
+        )
+        # Kept outside the gate, which every publication replaces. Zero keeps nothing.
+        transcripts = TranscriptCache(ttl_seconds=_integer(
+            "MEDIA_BRIDGE_TRANSCRIPT_REUSE_SECONDS", 1_800, minimum=0, maximum=86_400
+        ))
         client = httpx.AsyncClient(
             timeout=httpx.Timeout(30),
             follow_redirects=False,
@@ -227,6 +240,14 @@ def build_gateway_process_from_environment() -> GatewayProcess:
             verify=_backend_tls_verify(),
             limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
         )
+        cleaner_url = os.environ.get("MEDIA_BRIDGE_AUDIO_CLEANER_URL", "").strip()
+        try:
+            # Without the container only recordings fail; images and text go on as before.
+            cleaner = AudioCleaner(cleaner_url, client) if cleaner_url else None
+        except ValueError as error:
+            raise GatewayConfigurationError(
+                "MEDIA_BRIDGE_AUDIO_CLEANER_URL is invalid"
+            ) from error
         database_url = load_secret(
             "MEDIA_BRIDGE_CONTROL_DATABASE_URL",
             "MEDIA_BRIDGE_CONTROL_DATABASE_URL_FILE",
@@ -355,6 +376,34 @@ def build_gateway_process_from_environment() -> GatewayProcess:
                 ),
             )
 
+        def connect_speech(published: Mapping[str, Any]) -> SpeechBackend:
+            provider_id = str(published["id"])
+            watched = ("endpoint", "protocol", "model_id", "secret_ref", "has_api_key")
+
+            def credential() -> str | None:
+                row = db_provider_by_id(provider_id)
+                current = ConfigurationService._provider(row)
+                if any(current[name] != published.get(name) for name in watched):
+                    # Neither the recording nor the key may follow an unpublished change.
+                    raise ValueError("speech provider changed; publish the settings")
+                if not row.encrypted_api_key and row.secret_ref_kind == "db":  # noqa: S105
+                    # Engines inside a company often need no key.
+                    return None
+                return db_provider_credential(provider_id)
+
+            return RecordedSpeechBackend(
+                SpeechToTextBackend(
+                    protocol=str(published.get("protocol")),
+                    endpoint=str(published.get("endpoint")),
+                    model=published.get("model_id"),
+                    credential_loader=credential,
+                    client=client,
+                ),
+                attempt_writer,
+                provider_id,
+                published.get("model_id"),
+            )
+
         def downstream_factory(snapshot: SignedSnapshot) -> ProviderResponsesDownstream:
             return ProviderResponsesDownstream(
                 snapshot=snapshot.body,
@@ -373,6 +422,13 @@ def build_gateway_process_from_environment() -> GatewayProcess:
                 receipt_signer=receipt_signer,
                 pdf_renderer=PdfiumPageRenderer(),
                 parallel_media=parallel_media,
+                speech_engine_for=speech_engines(
+                    snapshot.body,
+                    connect=connect_speech,
+                    cleaner=cleaner,
+                    cache=transcripts,
+                    timeout_seconds=speech_timeout,
+                ),
             )
 
         attempt_writer = ProviderAttemptWriter(db)

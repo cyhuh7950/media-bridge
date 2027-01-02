@@ -22,6 +22,8 @@ class ProviderCatalogEntry:
     default_endpoint: str | None
     secret_env: str | None
     default_model_id: str | None
+    # The largest file the company accepts, where it publishes one.
+    max_audio_bytes: int | None = None
 
 
 _CATALOG: tuple[ProviderCatalogEntry, ...] = (
@@ -84,6 +86,7 @@ _CATALOG: tuple[ProviderCatalogEntry, ...] = (
         "https://api.openai.com/v1",
         "OPENAI_API_KEY",
         "gpt-transcribe",
+        max_audio_bytes=25_000_000,
     ),
     ProviderCatalogEntry(
         "groq-speech",
@@ -94,6 +97,7 @@ _CATALOG: tuple[ProviderCatalogEntry, ...] = (
         "https://api.groq.com/openai/v1",
         "GROQ_API_KEY",
         "whisper-large-v3-turbo",
+        max_audio_bytes=25_000_000,
     ),
     ProviderCatalogEntry(
         "deepgram-speech",

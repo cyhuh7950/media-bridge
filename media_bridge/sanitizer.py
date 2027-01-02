@@ -28,6 +28,12 @@ _REMOVED_REFERENCE = "[removed-media-reference]"
 _REMOVED_BINARY = "[removed-binary-data]"
 
 
+def normalize_model_text(text: str) -> str:
+    """Write look-alike characters one way, so that later checks see what the model will see."""
+
+    return _CONTROL_CHARACTERS.sub("", unicodedata.normalize("NFKC", text))
+
+
 def sanitize_model_text(
     text: str,
     *,
@@ -39,8 +45,7 @@ def sanitize_model_text(
     if max_length < 1:
         raise ValueError("max_length must be positive")
 
-    sanitized = unicodedata.normalize("NFKC", text)
-    sanitized = _CONTROL_CHARACTERS.sub("", sanitized)
+    sanitized = normalize_model_text(text)
 
     normalized_locators = {
         unicodedata.normalize("NFKC", locator)

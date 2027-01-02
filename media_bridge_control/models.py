@@ -157,6 +157,8 @@ class Provider(Base):
     secret_ref_identifier: Mapped[str] = mapped_column(String(255))
     encrypted_api_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     reasoning_effort: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Speech engines only. No value means no limit.
+    max_audio_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -333,7 +335,9 @@ class BridgeProviderAttempt(Base):
     __tablename__ = "bridge_provider_attempts"
     __table_args__ = (
         UniqueConstraint("conversion_request_id", "sequence"),
-        CheckConstraint("stage IN ('OCR', 'VISION')"),
+        CheckConstraint(
+            "stage IN ('OCR', 'VISION', 'STT')", name="ck_bridge_provider_attempts_stage"
+        ),
         CheckConstraint("state IN ('SEND_STARTED', 'NOT_SENT', 'CONFIRMED_SUCCESS', "
                         "'CONFIRMED_FAILURE', 'OUTCOME_UNKNOWN')"),
         CheckConstraint("usage_status IN ('MEASURED', 'PARTIAL', 'UNKNOWN')"),

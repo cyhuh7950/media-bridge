@@ -5,7 +5,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_runtime_images_are_non_root_and_have_no_package_manager_step() -> None:
-    for service in ("data", "control"):
+    for service in ("data", "control", "audio"):
         source = (ROOT / "deploy" / "images" / service / "Dockerfile").read_text(
             encoding="utf-8"
         )
@@ -24,6 +24,8 @@ def test_runtime_commands_are_service_specific() -> None:
     )
     assert '"media-bridge-gateway"' in data
     assert '"media-bridge-control"' in control
+    audio = (ROOT / "deploy" / "images" / "audio" / "Dockerfile").read_text(encoding="utf-8")
+    assert '"/opt/media-bridge-audio/server.py"' in audio
 
 
 def test_named_volume_mountpoints_are_owned_by_the_runtime_user() -> None:

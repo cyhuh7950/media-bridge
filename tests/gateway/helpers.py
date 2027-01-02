@@ -124,6 +124,8 @@ def build_test_runtime(
     raw_credential: str = TEST_RAW_CREDENTIAL,
     scopes: list[str] | None = None,
     analysis_route: bool = False,
+    body_changes: dict[str, object] | None = None,
+    speech_engines: Callable[[dict[str, Any]], Any] | None = None,
 ) -> tuple[VerifiedSnapshotRuntime, RecordingDownstream, AssetStore]:
     now = datetime(2026, 8, 24, tzinfo=UTC)
     signer = SnapshotSigner(key_id="gateway-key", private_key_pem=private_key_pem())
@@ -176,6 +178,7 @@ def build_test_runtime(
         body["routing_profiles"] = [
             {"id": "route", "enabled": True, "analysis_provider_ids": ["ocr"]}
         ]
+    body.update(body_changes or {})
     snapshot = signer.sign(
         snapshot_id=UUID("00000000-0000-0000-0000-000000000001"),
         version=1,
@@ -198,6 +201,7 @@ def build_test_runtime(
             sanitizer=sanitizer,
             workspace_factory=workspace_factory,
             now=lambda: now,
+            **({"speech_engine_for": speech_engines(candidate.body)} if speech_engines else {}),
         )
 
     factory = GatewayTransactionFactory(
